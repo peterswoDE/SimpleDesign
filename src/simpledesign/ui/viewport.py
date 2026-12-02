@@ -318,6 +318,7 @@ class Viewport(QtInteractor):
         self.enable_anti_aliasing(aa_type="ssaa")
         self._add_grid()
         self._add_origin_axes()
+        self.renderer.AddObserver(vtkCommand.StartEvent, self._fit_clipping_range)
         self.add_axes(interactive=False, line_width=2, labels_off=False)  # type: ignore[call-arg]
         self.show_view("iso")
 
@@ -399,6 +400,21 @@ class Viewport(QtInteractor):
                 reset_camera=False,
             )
             actor.SetUseBounds(False)
+
+    def _fit_clipping_range(self, _obj: Any = None, _event: str = "") -> None:
+        """Near and far planes around the parts *and* the grid and axes.
+
+        Those don't count for "fit view" (``SetUseBounds(False)``), so VTK's own
+        clipping range leaves them out: zoomed out, the far plane cut the grid
+        off in a straight line."""
+        half = GRID_SIZE_MM / 2
+        bounds = [-half, half, -half, half, 0.0, AXIS_LENGTH_MM]
+        parts = self.renderer.ComputeVisiblePropBounds()
+        if parts[0] <= parts[1]:  # not empty
+            for i in range(3):
+                bounds[2 * i] = min(bounds[2 * i], parts[2 * i])
+                bounds[2 * i + 1] = max(bounds[2 * i + 1], parts[2 * i + 1])
+        self.renderer.ResetCameraClippingRange(*bounds)
 
     # ------------------------------------------------------------------ camera
     def show_view(self, name: str) -> None:

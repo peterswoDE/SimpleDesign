@@ -193,3 +193,23 @@ def test_view_menu_offers_part_actions(window: MainWindow) -> None:
     assert window.tree_panel.action_delete not in menu.actions()
     assert window.action_fit in menu.actions()
     menu.close()
+
+
+def test_zoomed_out_the_grid_is_not_clipped(window: MainWindow) -> None:
+    from simpledesign.ui.viewport import GRID_SIZE_MM
+
+    view = window.viewport
+    camera = view.renderer.GetActiveCamera()
+    for _ in range(12):
+        view.interaction_style.zoom_to_cursor(1 / 1.25)
+    view.render()
+    near, far = camera.GetClippingRange()
+    position = camera.GetPosition()
+    direction = camera.GetDirectionOfProjection()
+    half = GRID_SIZE_MM / 2
+    for x in (-half, half):
+        for y in (-half, half):
+            depth = sum(
+                (c - p) * d for c, p, d in zip((x, y, 0.0), position, direction, strict=True)
+            )
+            assert near <= depth <= far  # every grid corner lies between the planes
