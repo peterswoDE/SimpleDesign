@@ -10,6 +10,20 @@ uv sync
 uv run python -m simpledesign
 ```
 
+## Programm und Installer bauen (Windows)
+
+```bash
+uv run --group build python tools/build_app.py              # dist/SimpleDesign/SimpleDesign.exe
+uv run --group build python tools/build_app.py --installer  # + dist/SimpleDesign-<Version>-Setup.exe
+```
+
+Der Installer braucht [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(`winget install --id JRSoftware.InnoSetup -e`). Er installiert ohne Adminrechte
+für den aktuellen Benutzer (oder wahlweise für alle), legt Startmenü- und auf
+Wunsch Desktop-Verknüpfung an, ordnet `.sdz`-Dateien zu und lässt sich über
+„Apps“ in den Windows-Einstellungen deinstallieren. Das App-Symbol erzeugt
+`uv run python tools/make_icon.py`.
+
 ## Entwicklung
 
 ```bash
