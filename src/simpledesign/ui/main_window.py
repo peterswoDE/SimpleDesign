@@ -41,6 +41,7 @@ from simpledesign.core.params.expression import format_number
 from simpledesign.core.templates.template import Template
 from simpledesign.ui.array_dialog import ArrayDialog
 from simpledesign.ui.assembly_pdf import write_assembly_pdf
+from simpledesign.ui.command_palette import CommandPalette, collect_commands
 from simpledesign.ui.cutlist_panel import CutlistPanel
 from simpledesign.ui.cutplan_panel import CutplanPanel
 from simpledesign.ui.drawing_dialog import DrawingDialog
@@ -631,6 +632,13 @@ class MainWindow(QMainWindow):
         self.action_shortcuts = QAction(self.tr("&Tastenkürzel…"), self)
         self.action_shortcuts.triggered.connect(self.show_shortcuts)
 
+        self.action_command_search = QAction(self.tr("Befehl &suchen…"), self)
+        self.action_command_search.setShortcut(QKeySequence("Ctrl+K"))
+        self.action_command_search.setToolTip(
+            self.tr("Jeden Befehl über seinen Namen finden und ausführen")
+        )
+        self.action_command_search.triggered.connect(self.show_command_palette)
+
         self.action_about = QAction(self.tr("Ü&ber SimpleDesign"), self)
         self.action_about.triggered.connect(self._show_about)
 
@@ -737,6 +745,9 @@ class MainWindow(QMainWindow):
         extras_menu.addAction(self.action_settings)
 
         help_menu = menu_bar.addMenu(self.tr("&Hilfe"))
+        help_menu.addAction(self.action_command_search)
+        help_menu.addAction(self.action_shortcuts)
+        help_menu.addSeparator()
         help_menu.addAction(self.action_about)
 
     def _create_toolbar(self) -> None:
@@ -1447,6 +1458,21 @@ class MainWindow(QMainWindow):
         dialog.accepted.connect(accepted)
         dialog.open()
         return dialog
+
+    def show_command_palette(self) -> CommandPalette:
+        """Command search: at the top of the 3D view, like a search field."""
+        commands = [
+            c
+            for c in collect_commands(self.menuBar())
+            if c.action is not self.action_command_search
+        ]
+        palette = CommandPalette(commands, self)
+        palette.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        top = self.viewport.mapToGlobal(QPoint(0, 0))
+        palette.move(top.x() + (self.viewport.width() - palette.width()) // 2, top.y() + 8)
+        palette.show()
+        palette.field.setFocus()
+        return palette
 
     def show_shortcuts(self) -> ShortcutsDialog:
         dialog = ShortcutsDialog(self.named_actions(), self.default_shortcuts, self)
