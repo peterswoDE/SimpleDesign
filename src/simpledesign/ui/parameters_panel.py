@@ -10,6 +10,7 @@ from PySide6.QtGui import QBrush, QColor
 from PySide6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
+    QHeaderView,
     QInputDialog,
     QLabel,
     QMessageBox,
@@ -40,7 +41,12 @@ class ParametersPanel(QWidget):
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels([self.tr("Name"), self.tr("Formel"), self.tr("Wert")])
         self.tree.setColumnWidth(COL_NAME, 160)
-        self.tree.setColumnWidth(COL_FORMULA, 260)
+        # the formula takes the free width: the value stays next to it instead
+        # of at the far right edge of a wide panel
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(COL_FORMULA, QHeaderView.ResizeMode.Stretch)
+        self.tree.setColumnWidth(COL_VALUE, 110)
         self.tree.itemChanged.connect(self._on_item_changed)
         self.tree.itemDoubleClicked.connect(self._on_double_click)
 

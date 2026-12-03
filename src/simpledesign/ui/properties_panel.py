@@ -115,11 +115,11 @@ class PropertiesPanel(QScrollArea):
         self.orientation_combo.activated.connect(self._on_orientation)
         form.addRow(self.tr("Lage"), self.orientation_combo)
         layout.addWidget(general)
-        layout.addWidget(self._build_edges_box())
-        layout.addWidget(self._build_back_box())
-        layout.addWidget(self._build_sketch_box())
 
+        # What is changed most comes first (size and position), the rarely
+        # used sections below them.
         self.fields: dict[str, ExpressionField] = {}
+        boxes: dict[str, QGroupBox] = {}
         for title, props in (
             (self.tr("Maße"), DIMENSIONS),
             (self.tr("Position"), POSITION),
@@ -148,7 +148,17 @@ class PropertiesPanel(QScrollArea):
                 )
                 self.rotation_axis_combo.activated.connect(self._on_rotation_axis)
                 box_form.addRow(self.tr("Achse"), self.rotation_axis_combo)
-            layout.addWidget(box)
+            boxes[props[0]] = box
+        for widget in (
+            boxes[DIMENSIONS[0]],
+            boxes[POSITION[0]],
+            self._build_edges_box(),
+            self._build_back_box(),
+            self._build_sketch_box(),
+            boxes[PATTERN[0]],
+            boxes[ROTATION[0]],
+        ):
+            layout.addWidget(widget)
         layout.addStretch(1)
         self.board_page = page
         self.stack.addWidget(page)

@@ -14,11 +14,13 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -87,8 +89,10 @@ class JointsPanel(QWidget):
         self.error_label = QLabel()
         self.error_label.setWordWrap(True)
         self.error_label.setStyleSheet("color: #c0392b;")
+        # no word wrap: two short lines, and a wrapping label makes the dock ask
+        # for its height at the narrowest width (over 1000 px: the window grew
+        # beyond the screen and squeezed the properties panel)
         self.parts_label = QLabel()
-        self.parts_label.setWordWrap(True)
 
         self.form = QFormLayout()
         self.spins: dict[str, QDoubleSpinBox] = {}
@@ -136,7 +140,13 @@ class JointsPanel(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(self.list, 1)
         layout.addWidget(self.hint)
-        layout.addWidget(self.details)
+        # scrolls when the panel is low: the properties above need the room more
+        self.details_scroll = QScrollArea()
+        self.details_scroll.setWidgetResizable(True)
+        self.details_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.details_scroll.setWidget(self.details)
+        self.details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        layout.addWidget(self.details_scroll, 1)
 
         controller.document_changed.connect(self.refresh)
         controller.selection_changed.connect(self._update_actions)
@@ -209,9 +219,10 @@ class JointsPanel(QWidget):
         doc = self.controller.doc
         joint = doc.joints.get(entry_id) if entry_id else None
         fitting = doc.fittings.get(entry_id) if entry_id else None
-        self.details.setVisible(joint is not None or fitting is not None)
         self.hint.setVisible(not doc.joints and not doc.fittings)
         if entry_id is None or (joint is None and fitting is None):
+            self.details.hide()
+            self.details_scroll.hide()
             return
         error = self.controller.evaluation.machining.errors.get(entry_id)
         self.error_label.setText(joint_error_message(error) if error else "")
@@ -229,6 +240,12 @@ class JointsPanel(QWidget):
             if fitting is not None and used:
                 spin.setValue(fitting.param(name))
         self._updating = False
+        # shown only now that the unused rows are hidden: showing all rows first
+        # left the dock with their minimum height (the window grew beyond the
+        # screen and squeezed the properties panel)
+        self.details.show()
+        self.details_scroll.show()
+        self.updateGeometry()
         if joint is not None:
             self.parts_label.setText(
                 self.tr("Hauptteil: {main}\nAnschlussteil: {attached}").format(

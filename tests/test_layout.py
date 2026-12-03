@@ -50,3 +50,36 @@ def test_lists_take_the_room_of_the_3d_view(qtbot: QtBot) -> None:
     finally:
         win.close()
         win.deleteLater()
+
+
+def test_joints_never_squeeze_the_properties(qtbot: QtBot) -> None:
+    """A selected joint showed all parameter rows for a moment: the dock kept
+    their height, the window grew beyond the screen and the properties panel
+    was squeezed to one line."""
+    from simpledesign.core.templates import builtin
+    from simpledesign.ui.main_window import MainWindow
+
+    win = MainWindow()
+    try:
+        win.resize(1400, 900)
+        win.show()
+        qtbot.waitExposed(win)
+        win.apply_default_layout()
+        win.controller.insert_template(builtin.korpus())
+        win.controller.set_selection([next(iter(win.controller.doc.boards))])
+        qtbot.wait(50)
+        assert win.joints_panel.current_id() is not None  # details shown
+        assert win.height() <= 900
+        assert win.joints_dock.minimumSizeHint().height() < 250
+        assert win.properties_dock.height() > win.joints_dock.height()
+        # dimensions come right after the general box
+        panel = win.properties_panel
+        length = panel.fields["length"].mapTo(
+            panel.board_page, panel.fields["length"].rect().topLeft()
+        )
+        edges = panel.fields["x"].mapTo(panel.board_page, panel.fields["x"].rect().topLeft())
+        assert length.y() < edges.y() < 400
+    finally:
+        win.controller.undo_stack.setClean()
+        win.close()
+        win.deleteLater()

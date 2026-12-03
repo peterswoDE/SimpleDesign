@@ -79,8 +79,8 @@ from simpledesign.ui.viewport import Viewport
 VIEWPORT_MIN_WIDTH = 320
 VIEWPORT_MIN_HEIGHT = 200
 # Saved panel layouts of an older version are not restored (version 1 could
-# leave the 3D view squeezed to nothing).
-LAYOUT_VERSION = 2
+# leave the 3D view squeezed to nothing, version 2 the properties panel).
+LAYOUT_VERSION = 3
 _LEFT = Qt.DockWidgetArea.LeftDockWidgetArea
 _RIGHT = Qt.DockWidgetArea.RightDockWidgetArea
 
@@ -1468,8 +1468,26 @@ class MainWindow(QMainWindow):
         state = settings.value("window/state")
         if geometry is not None:
             self.restoreGeometry(geometry)
-        if state is not None:
-            self.restoreState(state, LAYOUT_VERSION)  # an older layout: the default
+        if state is None or not self.restoreState(state, LAYOUT_VERSION):
+            # no (or an older) saved layout: the default sizes, once the
+            # window has its size
+            QTimer.singleShot(0, self.apply_default_layout)
+
+    def apply_default_layout(self) -> None:
+        """Panel sizes of a fresh window: the properties of the selected part
+        get most of the right side, the 3D view most of the middle."""
+        height = max(self.height(), 600)
+        width = max(self.width(), 900)
+        vertical, horizontal = Qt.Orientation.Vertical, Qt.Orientation.Horizontal
+        self.resizeDocks(
+            [self.parts_dock, self.properties_dock],
+            [max(240, width // 6), max(320, width // 4)],
+            horizontal,
+        )
+        # one dock per call: Qt ignores a call with several docks of one column
+        self.resizeDocks([self.properties_dock], [height * 2 // 3], vertical)
+        self.resizeDocks([self.parts_dock], [height // 2], vertical)
+        self.resizeDocks([self.parameters_dock], [max(160, height // 5)], vertical)
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.maybe_save():
