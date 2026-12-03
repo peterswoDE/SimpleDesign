@@ -23,11 +23,13 @@
 from __future__ import annotations
 
 import math
+import time
 from dataclasses import dataclass, field
 
 import numpy as np
 import pyvista as pv
 from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtWidgets import QApplication
 from vtkmodules.vtkCommonCore import vtkCommand
 from vtkmodules.vtkCommonDataModel import vtkPlane
 from vtkmodules.vtkCommonTransforms import vtkTransform
@@ -50,6 +52,7 @@ from simpledesign.core.model import fit, transform
 from simpledesign.core.model.machining import HardwareSolid, PartShape, hardware_solids
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import add_offset
+from simpledesign.ui import selection_box
 from simpledesign.ui.texts import number
 from simpledesign.ui.tools import Tool
 from simpledesign.ui.viewport import Viewport, world_per_pixel
@@ -71,6 +74,9 @@ EDGE_COLOR = "#4b4136"
 TRANSPARENT_OPACITY = 0.3
 AXIS_COLORS = {Axis.X: "#d64545", Axis.Y: "#3fa34d", Axis.Z: "#3b6fd6"}
 HIGHLIGHT_COLOR = "#ffcc33"
+HOVER_COLOR = "#6aa8f0"  # edges of the part under the cursor
+FACE_AMBIENT = 0.25
+HOVER_AMBIENT = 0.42  # the part under the cursor is a little brighter
 HATCH_SPACING = 8.0  # mm between hatch lines on cut faces
 HATCH_TEXELS = 32
 UNIT = {Axis.X: (1.0, 0.0, 0.0), Axis.Y: (0.0, 1.0, 0.0), Axis.Z: (0.0, 0.0, 1.0)}
@@ -180,6 +186,10 @@ class Scene(QObject):
         self._press_point: Vec3 | None = None
         self._drag: _Drag | None = None
         self._hover_axis: Axis | None = None
+        self._hover_board: str | None = None  # pre-selection highlight
+        self._gizmo_hint = False  # the status bar explains a gizmo part
+        # time, position, part and the selection before the first click
+        self._last_click: tuple[float, int, int, str | None, tuple[str, ...]] | None = None
         self._typed = ""  # value typed during a drag
         self.tool: Tool | None = None
         # Isolation: only these boards (and boards made later) are shown.
@@ -201,6 +211,7 @@ class Scene(QObject):
         self._collision_key: tuple[int, frozenset[str]] | None = None
 
         self._create_overlay()
+        self._rubber = selection_box.RubberBand(self.overlay)
         self._create_caps()
         viewport.interaction_style.pointer_handler = self
         controller.document_changed.connect(self.rebuild)
@@ -510,6 +521,10 @@ class Scene(QObject):
                 self.renderer.RemoveActor(face)
                 self.renderer.RemoveActor(edge)
             del self._pool[used:]
+        if self._hover_board in self._board_actors:
+            self._style_part(self._hover_board, hovered=True)
+        else:
+            self._hover_board = None
         self._update_hardware()
         self._update_collisions(set() if self.exploded else set(self._board_actors))
         if self._section is not None:
@@ -626,7 +641,7 @@ class Scene(QObject):
         if index == len(self._pool):
             face, edge = vtkActor(), vtkActor()
             prop = face.GetProperty()
-            prop.SetAmbient(0.25)
+            prop.SetAmbient(FACE_AMBIENT)
             prop.SetDiffuse(0.8)
             edge.PickableOff()
             edge.GetProperty().SetLighting(False)
@@ -666,6 +681,7 @@ class Scene(QObject):
         """Let ``tool`` take the pointer events until it ends (Esc, right click)."""
         self.end_tool(notify=False)
         self.cancel()
+        self.set_hover_board(None, render=False)
         self.tool = tool
         self.viewport.interaction_style.pointer_handler = tool
         tool.start()
@@ -1031,6 +1047,10 @@ class Scene(QObject):
         self._press = (x, y)
         self._typed = ""
         self._press_board = self._press_point = None
+        if self._follows_click(x, y):
+            # the second click of a double click: the gizmo that the first
+            # click brought up must not catch it
+            return self._press_part(x, y)
         ring = self.ring_at(x, y)
         board_id = self.gizmo_board()
         if ring is not None and board_id is not None:
@@ -1053,6 +1073,9 @@ class Scene(QObject):
             self._color_arrows(axis)
             self.viewport.render()
             return True
+        return self._press_part(x, y)
+
+    def _press_part(self, x: int, y: int) -> bool:
         board_id, point = self.pick(x, y)
         if board_id is None or point is None:
             return False  # empty space: the view orbits
@@ -1311,6 +1334,8 @@ class Scene(QObject):
             return
         if press is None or max(abs(x - press[0]), abs(y - press[1])) > CLICK_TOLERANCE_PX:
             return
+        if self._double_click(x, y, board_id) and not ctrl:
+            return
         selection = list(self.controller.selection)
         if ctrl:
             if board_id is not None:
@@ -1321,6 +1346,47 @@ class Scene(QObject):
             self.controller.set_selection(selection)
         else:
             self.controller.set_selection([board_id] if board_id else [])
+
+    def _follows_click(self, x: int, y: int, last: tuple[float, int, int] | None = None) -> bool:
+        """The second click of a double click (in time and place)."""
+        if last is None:
+            if self._last_click is None:
+                return False
+            last = self._last_click[:3]
+        then, lx, ly = last
+        interval = QApplication.doubleClickInterval() / 1000
+        near = max(abs(x - lx), abs(y - ly)) <= 2 * CLICK_TOLERANCE_PX
+        return near and time.monotonic() - then <= interval
+
+    def _double_click(self, x: int, y: int, board_id: str | None) -> bool:
+        """Second click in a row: on a part select its group (once more: the
+        group above), on empty space show everything. True if handled."""
+        now = time.monotonic()
+        before = tuple(self.controller.selection)  # the first click changes it
+        last, self._last_click = self._last_click, (now, x, y, board_id, before)
+        if last is None:
+            return False
+        then, lx, ly, last_board, selection = last
+        if not self._follows_click(x, y, (then, lx, ly)) or board_id != last_board:
+            return False
+        self._last_click = None
+        if board_id is None:
+            self.viewport.fit_view()
+            return True
+        doc = self.controller.doc
+        group = doc.boards[board_id].group_id
+        if group is None:
+            return False  # a loose board: a double click is two clicks
+        # one level up per double click: board -> its group -> the group above …
+        # up to the outermost group (the whole piece of furniture)
+        while group in selection:
+            parent = doc.groups[group].parent_id
+            if parent is None:
+                break
+            group = parent
+        self.controller.set_selection([group])
+        self.status_message.emit(self.tr("Gruppe „{0}“ ausgewählt").format(doc.groups[group].name))
+        return True
 
     def _finish(self) -> None:
         """End the running drag and apply it."""
@@ -1388,45 +1454,154 @@ class Scene(QObject):
         )
 
     def hover(self, x: int, y: int) -> None:
+        on_gizmo = self._hover_gizmo(x, y)
+        self.set_hover_board(None if on_gizmo else self.board_at(x, y))
+
+    @property
+    def hover_board(self) -> str | None:
+        """The part under the cursor, shown highlighted (pre-selection)."""
+        return self._hover_board
+
+    def set_hover_board(self, board_id: str | None, render: bool = True) -> None:
+        """Highlight the part under the cursor, so the user sees what a click
+        will select (like every CAD tool does)."""
+        if board_id == self._hover_board:
+            return
+        old, self._hover_board = self._hover_board, board_id
+        if old is not None:
+            self._style_part(old, hovered=False)
+        if board_id is not None:
+            self._style_part(board_id, hovered=True)
+            name = self.controller.doc.name_of(board_id)
+            if not self._gizmo_hint:
+                self.status_message.emit(name)
+        elif not self._gizmo_hint:
+            self.status_message.emit("")
+        if render:
+            self.viewport.render()
+
+    def _style_part(self, board_id: str, hovered: bool) -> None:
+        selected = board_id in self._selected_boards
+        for face, edge in self._board_actors.get(board_id, []):
+            face.GetProperty().SetAmbient(HOVER_AMBIENT if hovered else FACE_AMBIENT)
+            prop = edge.GetProperty()
+            if selected:
+                prop.SetColor(*_rgb(SELECTION_COLOR))
+                prop.SetLineWidth(2.5)
+            else:
+                prop.SetColor(*_rgb(HOVER_COLOR if hovered else EDGE_COLOR))
+                prop.SetLineWidth(2.0 if hovered else 1.0)
+
+    def _hover_gizmo(self, x: int, y: int) -> bool:
+        """Highlight the arrow, handle or ring under the cursor; True if there is one."""
         if self._rotate_mode:
             ring = self.ring_at(x, y)
             if ring != self._hover_ring:
                 self._hover_ring = ring
                 self._color_rings(ring)
                 self.viewport.render()
+                self._gizmo_hint = ring is not None
                 self.status_message.emit(
                     self.tr("Ziehen: um {0} drehen").format(ring.value.upper())
                     if ring is not None
                     else self.tr("Drehen: einen Ring ziehen (15°-Schritte, Umschalt: 1°)")
                 )
-            return
+            return ring is not None
         handle = self.handle_at(x, y)
         if handle != self._hover_handle:
             self._hover_handle = handle
             self._color_handles(handle)
             self.viewport.render()
+            self._gizmo_hint = handle is not None
             if handle is not None:
                 self.status_message.emit(
-                    self.tr("Ziehen: Größe entlang {0} ändern").format(handle[0].value.upper())
+                    self.tr("Ziehen: Größe entlang {0} ändern (Wert tippbar)").format(
+                        handle[0].value.upper()
+                    )
                 )
             else:
                 self.status_message.emit("")
         if handle is not None:
-            return
+            return True
         axis = self.arrow_at(x, y)
         if axis == self._hover_axis:
-            return
+            return axis is not None
         self._hover_axis = axis
         self._color_arrows(axis)
         self.viewport.render()
+        self._gizmo_hint = axis is not None
         if axis is not None:
             self.status_message.emit(
-                self.tr("Ziehen: entlang {0} verschieben").format(axis.value.upper())
+                self.tr("Ziehen: entlang {0} verschieben (Wert tippbar)").format(axis.value.upper())
             )
         else:
             self.status_message.emit("")
+        return axis is not None
+
+    # ------------------------------------------------------------ box select
+    def box_update(self, start: Point2, end: Point2) -> None:
+        """Shift + drag on empty space: draw the selection rectangle."""
+        self.set_hover_board(None, render=False)
+        self._rubber.show(start[0], start[1], end[0], end[1])
+        self.status_message.emit(
+            self.tr("Kreuzend: alle berührten Teile (Strg: zur Auswahl hinzu)")
+            if selection_box.is_crossing(start[0], end[0])
+            else self.tr("Fenster: nur ganz umschlossene Teile (Strg: zur Auswahl hinzu)")
+        )
+        self.viewport.render()
+
+    def box_finish(self, start: Point2, end: Point2, ctrl: bool) -> None:
+        self._rubber.hide()
+        self.status_message.emit("")
+        if max(abs(end[0] - start[0]), abs(end[1] - start[1])) <= CLICK_TOLERANCE_PX:
+            self.viewport.render()
+            self._press = (round(start[0]), round(start[1]))
+            self.release(round(end[0]), round(end[1]), ctrl)  # a plain click
+            return
+        rect = selection_box.normalized(start[0], start[1], end[0], end[1])
+        crossing = selection_box.is_crossing(start[0], end[0])
+        found = selection_box.picked(self.screen_rects(), rect, crossing)
+        selection = [*self.controller.selection, *found] if ctrl else found
+        self.controller.set_selection(selection)
+        self.viewport.render()
+
+    def screen_rects(self) -> dict[str, list[selection_box.ScreenRect]]:
+        """Screen rectangle of every shown part copy (projected bounding box)."""
+        parts = self.controller.evaluation.machining.parts
+        result: dict[str, list[selection_box.ScreenRect]] = {}
+        for board_id in self._board_actors:
+            moved = self._offsets.get(board_id)
+            rects = []
+            for copy, shape in enumerate(parts.get(board_id, [])):
+                lo, hi = world_bounds(shape.origin, shape.size, shape.rotation)
+                d = moved[copy] if moved else (0.0, 0.0, 0.0)
+                corners = [
+                    (
+                        (hi if i & 1 else lo)[0] + d[0],
+                        (hi if i & 2 else lo)[1] + d[1],
+                        (hi if i & 4 else lo)[2] + d[2],
+                    )
+                    for i in range(8)
+                ]
+                rects.append(selection_box.screen_rect(self.to_display(c) for c in corners))
+            result[board_id] = rects
+        return result
+
+    def escape(self) -> None:
+        """Esc: stop what runs; with nothing running clear the selection."""
+        if self._drag is not None or self._rubber.visible:
+            self.cancel()
+            return
+        self.cancel()
+        if self.controller.selection:
+            self.controller.set_selection([])
+            self.status_message.emit(self.tr("Auswahl aufgehoben"))
 
     def cancel(self) -> None:
+        if self._rubber.visible:
+            self._rubber.hide()
+            self.status_message.emit(self.tr("Abgebrochen"))
+            self.viewport.render()
         drag, self._drag = self._drag, None
         self._press = None
         self._press_board = self._press_point = None

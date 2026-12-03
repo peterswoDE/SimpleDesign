@@ -6,6 +6,7 @@ from collections.abc import Iterator
 
 import pytest
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from pytestqt.qtbot import QtBot
 
 from simpledesign.ui.command_palette import fold
@@ -34,22 +35,22 @@ def names(palette: object) -> list[str]:
 
 def test_finds_commands_by_name_menu_and_tooltip(window: MainWindow, qtbot: QtBot) -> None:
     palette = window.show_command_palette()
-    qtbot.keyClicks(palette.field, "tur")
+    QTest.keyClicks(palette.field, "tur")
     assert names(palette)[0] == "Tür einpassen"
     palette.field.clear()
-    qtbot.keyClicks(palette.field, "pdf")  # only in tooltips
+    QTest.keyClicks(palette.field, "pdf")  # only in tooltips
     assert "Zeichnung" in names(palette)
     palette.field.clear()
-    qtbot.keyClicks(palette.field, "xyz-gibt-es-nicht")
+    QTest.keyClicks(palette.field, "xyz-gibt-es-nicht")
     assert names(palette) == []
     assert "Befehl suchen" not in names(window.show_command_palette())
 
 
 def test_enter_runs_the_command_and_remembers_it(window: MainWindow, qtbot: QtBot) -> None:
     palette = window.show_command_palette()
-    qtbot.keyClicks(palette.field, "brett")
+    QTest.keyClicks(palette.field, "brett")
     assert names(palette)[0] == "Brett"
-    qtbot.keyClick(palette.field, Qt.Key.Key_Return)
+    QTest.keyClick(palette.field, Qt.Key.Key_Return)
     assert len(window.controller.doc.boards) == 1
     assert not palette.isVisible()
     # the last used command comes first next time
@@ -64,5 +65,5 @@ def test_disabled_commands_come_last_and_do_not_run(window: MainWindow, qtbot: Q
     assert not palette.current().action.isEnabled()  # type: ignore[union-attr]
     assert not palette.run_current()
     assert "Auswahl" in palette.hint.text()
-    qtbot.keyClick(palette.field, Qt.Key.Key_Down)
+    QTest.keyClick(palette.field, Qt.Key.Key_Down)
     assert palette.results.currentItem() is not palette.results.topLevelItem(0)

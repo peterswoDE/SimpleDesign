@@ -6,7 +6,7 @@ import math
 from typing import Any, Protocol
 
 import pyvista as pv
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent
 from PySide6.QtWidgets import QWidget
 from pyvistaqt import QtInteractor
@@ -84,7 +84,8 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
     """Mouse mapping:
 
     * left drag on empty space   → orbit (turntable, Z stays up) about the point
-      under the cursor
+      under the cursor; with Shift → selection rectangle (``box_update`` /
+      ``box_finish`` of the handler, if it has them)
     * left click / drag on a part or gizmo arrow → ``pointer_handler`` (select, move)
     * middle drag                → pan, Shift + middle drag → orbit
     * right drag                 → pan, right click → context menu
@@ -158,7 +159,13 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         x, y = self._position()
         ctrl = bool(self.GetInteractor().GetControlKey())
         owned = self.pointer_handler is not None and self.pointer_handler.press(x, y, ctrl)
-        self._start("left", "handler" if owned else None)
+        box = not owned and self.GetInteractor().GetShiftKey() and self._box_handler() is not None
+        self._start("left", "handler" if owned else "box" if box else None)
+
+    def _box_handler(self) -> Any:
+        """The handler if it selects by rectangle (the scene, not a click tool)."""
+        handler = self.pointer_handler
+        return handler if callable(getattr(handler, "box_finish", None)) else None
 
     def _on_middle_press(self, _obj: Any, _event: str) -> None:
         if self._button is None:
@@ -178,6 +185,12 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         handler = self.pointer_handler
         if handler is None:
             return
+        if mode == "box":
+            box = self._box_handler()
+            if box is not None:
+                ctrl = bool(self.GetInteractor().GetControlKey())
+                box.box_finish(self._press, (x, y), ctrl)
+            return
         if button == "left" and mode in ("handler", None):
             handler.release(x, y, bool(self.GetInteractor().GetControlKey()))
         elif button == "right" and mode is None:
@@ -194,6 +207,11 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
             if handler is not None:
                 handler.move(x, y)
             return
+        if self._mode == "box":
+            box = self._box_handler()
+            if box is not None:
+                box.box_update(self._press, (x, y))
+            return
         if self._mode is None:
             if max(abs(x - self._press[0]), abs(y - self._press[1])) <= DRAG_TOLERANCE_PX:
                 return
@@ -206,6 +224,11 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
             self.orbit(dx, dy)
         elif self._mode == "pan":
             self.pan(dx, dy)
+
+    @property
+    def idle(self) -> bool:
+        """No mouse button is held."""
+        return self._button is None
 
     def cancel(self) -> None:
         """Escape: end any navigation and abort the handler's drag."""
@@ -323,15 +346,26 @@ class Viewport(QtInteractor):
         self.show_view("iso")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
+        handler = self.interaction_style.pointer_handler
         if event.key() == Qt.Key.Key_Escape:
-            self.interaction_style.cancel()
+            escape = getattr(handler, "escape", None)
+            if callable(escape) and self.interaction_style.idle:
+                escape()  # nothing to stop: Esc clears the selection
+            else:
+                self.interaction_style.cancel()
             event.accept()
             return
-        handler = self.interaction_style.pointer_handler
         if handler is not None and handler.type_key(event.key(), event.text()):
             event.accept()
             return
         super().keyPressEvent(event)  # type: ignore[no-untyped-call]
+
+    def leaveEvent(self, event: QEvent) -> None:
+        # the part under the cursor is no longer under it
+        clear = getattr(self.interaction_style.pointer_handler, "set_hover_board", None)
+        if callable(clear):
+            clear(None)
+        super().leaveEvent(event)  # type: ignore[no-untyped-call]
 
     # ------------------------------------------------------------------ drag & drop
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:

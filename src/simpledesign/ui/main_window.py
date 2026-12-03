@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
-from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -122,8 +122,8 @@ class MainWindow(QMainWindow):
         self.viewport.template_dropped.connect(self.drop_template)
         self.navigation_hint = QLabel(
             self.tr(
-                "Links ziehen: drehen · Rechts/Mitte ziehen: schieben · Rad: zoomen · "
-                "Teil ziehen: verschieben · Rechtsklick: Menü"
+                "Links ziehen: drehen · Umschalt+ziehen: Rechteck · Rechts/Mitte ziehen: "
+                "schieben · Rad: zoomen · Doppelklick: Gruppe · Strg+K: Befehl suchen"
             )
         )
         self.navigation_hint.setStyleSheet("color: palette(placeholder-text)")
@@ -344,6 +344,14 @@ class MainWindow(QMainWindow):
         self.action_redo = self.undo_stack.createRedoAction(self, self.tr("&Wiederholen"))
         self.action_redo.setShortcut(QKeySequence.StandardKey.Redo)
         self.action_redo.setIcon(icon(pixmap.SP_ArrowForward))
+
+        self.action_select_all = QAction(self.tr("&Alles auswählen"), self)
+        self.action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
+        self.action_select_all.setToolTip(self.tr("Alle sichtbaren Teile und Gruppen auswählen"))
+        self.action_select_all.triggered.connect(self.select_all)
+        self.action_select_none = QAction(self.tr("Auswahl auf&heben"), self)
+        self.action_select_none.setToolTip(self.tr("Nichts auswählen (Esc in der 3D-Ansicht)"))
+        self.action_select_none.triggered.connect(lambda: self.controller.set_selection([]))
 
         self.action_add_board = QAction(self.tr("Brett"), self)
         self.action_add_board.setToolTip(self.tr("Neues Brett"))
@@ -663,6 +671,8 @@ class MainWindow(QMainWindow):
         edit_menu = menu_bar.addMenu(self.tr("&Bearbeiten"))
         edit_menu.addActions([self.action_undo, self.action_redo])
         edit_menu.addSeparator()
+        edit_menu.addActions([self.action_select_all, self.action_select_none])
+        edit_menu.addSeparator()
         tree = self.tree_panel
         edit_menu.addActions(
             [tree.action_rename, tree.action_duplicate, tree.action_delete, tree.action_group]
@@ -859,6 +869,13 @@ class MainWindow(QMainWindow):
             if obj_id in doc.boards:
                 return doc.boards[obj_id].group_id
         return None
+
+    def select_all(self) -> None:
+        """The visible top-level items: groups as a whole, loose boards."""
+        doc = self.controller.doc
+        groups = [g.id for g in doc.groups.values() if g.parent_id is None and g.visible]
+        boards = [b.id for b in doc.boards.values() if b.group_id is None and doc.is_visible(b)]
+        self.controller.set_selection([*groups, *boards])
 
     def _add_board(self) -> None:
         first = not self.controller.doc.boards
@@ -1494,10 +1511,15 @@ class MainWindow(QMainWindow):
         state = settings.value("window/state")
         if geometry is not None:
             self.restoreGeometry(geometry)
-        if state is None or not self.restoreState(state, LAYOUT_VERSION):
-            # no (or an older) saved layout: the default sizes, once the
-            # window has its size
-            QTimer.singleShot(0, self.apply_default_layout)
+        # no (or an older) saved layout: the default sizes, once the window
+        # is shown with its size
+        self._default_layout_pending = state is None or not self.restoreState(state, LAYOUT_VERSION)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._default_layout_pending:
+            self._default_layout_pending = False
+            self.apply_default_layout()
 
     def apply_default_layout(self) -> None:
         """Panel sizes of a fresh window: the properties of the selected part
@@ -1514,6 +1536,8 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.properties_dock], [height * 2 // 3], vertical)
         self.resizeDocks([self.parts_dock], [height // 2], vertical)
         self.resizeDocks([self.parameters_dock], [max(160, height // 5)], vertical)
+        if (main_layout := self.layout()) is not None:
+            main_layout.activate()
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if not self.maybe_save():
