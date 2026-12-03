@@ -282,6 +282,10 @@ class MainWindow(QMainWindow):
                 self.resizeDocks([d], [width], Qt.Orientation.Horizontal)
         self.resizeDocks([layout.dock], [layout.size], self._dock_orientation(layout.dock))
         self.viewport.setMinimumSize(VIEWPORT_MIN_WIDTH, VIEWPORT_MIN_HEIGHT)
+        # apply the sizes now: Qt would lay them out only at the next pass and
+        # show the 3D view at an in-between size until then
+        if (main_layout := self.layout()) is not None:
+            main_layout.activate()
         self.viewport.render()
 
     def _add_dock(
