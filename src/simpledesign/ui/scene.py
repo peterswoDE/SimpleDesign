@@ -52,7 +52,7 @@ from simpledesign.core.model import fit, transform
 from simpledesign.core.model.machining import HardwareSolid, PartShape, hardware_solids
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import add_offset
-from simpledesign.ui import selection_box
+from simpledesign.ui import hud, selection_box, typed_value
 from simpledesign.ui.texts import number
 from simpledesign.ui.tools import Tool
 from simpledesign.ui.viewport import Viewport, world_per_pixel
@@ -211,7 +211,12 @@ class Scene(QObject):
         self._collision_key: tuple[int, frozenset[str]] | None = None
 
         self._create_overlay()
-        self._rubber = selection_box.RubberBand(self.overlay)
+        self._top = hud.top_layer(self.renderer)  # 2D: rectangle, cursor label
+        self._rubber = selection_box.RubberBand(self._top)
+        self.cursor_label = hud.CursorLabel(self._top)
+        # the last arrow / handle / ring drag and the undo index after it: a
+        # value typed afterwards corrects it (as in SketchUp)
+        self._correction: tuple[_Drag, int] | None = None
         self._create_caps()
         viewport.interaction_style.pointer_handler = self
         controller.document_changed.connect(self.rebuild)
@@ -692,6 +697,7 @@ class Scene(QObject):
         if tool is None:
             return
         tool.finish()
+        self.cursor_label.hide()
         self.viewport.interaction_style.pointer_handler = self
         if notify:
             self.status_message.emit("")
@@ -1046,6 +1052,8 @@ class Scene(QObject):
     def press(self, x: int, y: int, ctrl: bool) -> bool:
         self._press = (x, y)
         self._typed = ""
+        self._correction = None
+        self.cursor_label.hide()
         self._press_board = self._press_point = None
         if self._follows_click(x, y):
             # the second click of a double click: the gizmo that the first
@@ -1144,9 +1152,12 @@ class Scene(QObject):
         total = (state.angle if state.rotated else 0.0) + degrees
         self.status_message.emit(
             self.tr(
-                "Drehen um {0}: {1:+g}° (gesamt {2:g}°)   (Umschalt: 1°, Esc: abbrechen)"
+                "Drehen um {0}: {1:+g}° (gesamt {2:g}°)   (Umschalt: 1°, Wert tippen, "
+                "Esc: abbrechen)"
             ).format(drag.axis.value.upper(), round(degrees, 3), round(total % 360.0, 3))
         )
+        if not self._typed:
+            self._show_label(f"{round(degrees, 3):+g}°")
         self._preview_rotate(drag)
 
     def _preview_rotate(self, drag: _Drag) -> None:
@@ -1270,9 +1281,12 @@ class Scene(QObject):
         note = self.tr(" (eingerastet)") if drag.snapped else ""
         self.status_message.emit(
             self.tr(
-                "Größe {0}: {1} mm ({2:+g}){3}   (Umschalt: ohne Einrasten, Esc: abbrechen)"
+                "Größe {0}: {1} mm ({2:+g}){3}   (Umschalt: ohne Einrasten, Wert tippen, "
+                "Esc: abbrechen)"
             ).format(drag.axis.value.upper(), number(size), round(delta, 3), note)
         )
+        if not self._typed:
+            self._show_label(f"{drag.axis.value.upper()} {number(size)} mm{note}")
         self._preview_resize(drag, extent)
 
     def _preview_resize(self, drag: _Drag, extent: float) -> None:
@@ -1308,10 +1322,11 @@ class Scene(QObject):
             else:
                 parts.append(f"{name} {number(drag.delta[axis.position])} mm")
         self.status_message.emit(
-            self.tr("Verschieben: {0}   (Umschalt: ohne Einrasten, Esc: abbrechen)").format(
-                ", ".join(parts)
-            )
+            self.tr(
+                "Verschieben: {0}   (Umschalt: ohne Einrasten, Wert tippen, Esc: abbrechen)"
+            ).format(", ".join(parts))
         )
+        self._show_label(", ".join(parts))
 
     def _preview(self, drag: _Drag) -> None:
         parts = self.controller.evaluation.machining.parts
@@ -1399,36 +1414,113 @@ class Scene(QObject):
         self._color_arrows(None)
         self._color_handles(None)
         self._color_rings(None)
+        self.cursor_label.hide()
         self.status_message.emit("")
+        before = self.controller.undo_stack.index()
         self._commit(drag)
+        after = self.controller.undo_stack.index()
+        if drag.axis is not None and after != before:
+            self._correction = (drag, after)
+            self.status_message.emit(
+                self.tr("Genauen Wert tippen, um die Änderung zu korrigieren (z. B. 600/2, 60cm)")
+            )
+
+    def _show_label(self, text: str) -> None:
+        """Text next to the cursor (the value of a drag or a typed input)."""
+        x, y = self.viewport.iren.interactor.GetEventPosition()
+        self.cursor_label.show(text, x, y)
+
+    def _hide_label(self) -> None:
+        if self.cursor_label.visible:
+            self.cursor_label.hide()
+            self.viewport.render()
+
+    def correction(self) -> _Drag | None:
+        """The last arrow, handle or ring drag, if nothing was changed since."""
+        if self._correction is None:
+            return None
+        drag, index = self._correction
+        if index != self.controller.undo_stack.index() or self.tool is not None:
+            self._correction = None
+            return None
+        return drag
 
     def typeable(self) -> bool:
-        """A drag is running that takes a typed value (not a free plane move)."""
+        """A drag runs that takes a typed value (not a free plane move), or
+        one just ended and can still be corrected by a typed value."""
         drag = self._drag
-        return drag is not None and drag.axis is not None
+        if drag is not None:
+            return drag.axis is not None
+        return self.correction() is not None
+
+    def wants_key(self, key: int, text: str) -> bool:
+        """The key belongs to a typed value, not to a shortcut."""
+        if not self.typeable():
+            return False
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Backspace):
+            return bool(self._typed) or self._drag is not None
+        return typed_value.accepts(self._typed, text)
 
     def type_key(self, key: int, text: str) -> bool:
         if not self.typeable():
             return False
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            self._finish()
-            return True
+            if self._drag is not None:
+                self._finish()
+                return True
+            return self._apply_correction()
         if key == Qt.Key.Key_Backspace:
+            if not self._typed and self._drag is None:
+                return False
             self._typed = self._typed[:-1]
-        elif text and text in "0123456789.,-":
-            self._typed += "." if text == "," else text
+        elif typed_value.accepts(self._typed, text):
+            self._typed = typed_value.add(self._typed, text)
         else:
             return False
+        if self._drag is None:
+            self._prompt_correction()
+        else:
+            self._apply_typed()
+        return True
+
+    def _prompt_correction(self) -> None:
+        drag = self.correction()
+        assert drag is not None
+        unit = "°" if drag.kind == "rotate" else "mm"
+        typed = typed_value.describe(self._typed, unit) if self._typed else ""
+        if typed:
+            self._show_label(typed)
+        else:
+            self.cursor_label.hide()
+        what = {"resize": self.tr("Größe"), "rotate": self.tr("Winkel")}.get(
+            drag.kind, self.tr("Abstand")
+        )
+        self.status_message.emit(
+            self.tr(
+                "Letzte Änderung genau setzen – {0}: {1}   (Enter: übernehmen, Esc: nicht)"
+            ).format(what, typed or "…")
+        )
+        self.viewport.render()
+
+    def _apply_correction(self) -> bool:
+        """Redo the last drag with the typed value instead of the mouse value."""
+        drag = self.correction()
+        value = typed_value.value(self._typed)
+        if drag is None or value is None:
+            if self._typed:
+                self.status_message.emit(self.tr("„{0}“ ist kein Wert").format(self._typed))
+            return bool(self._typed)
+        self._correction = None
+        self.controller.undo_stack.undo()
+        self._drag = drag
         self._apply_typed()
+        self._finish()
         return True
 
     def _apply_typed(self) -> None:
         drag = self._drag
         assert drag is not None and drag.axis is not None
-        try:
-            value = float(self._typed)
-        except ValueError:
-            value = None
+        value = typed_value.value(self._typed)
         if value is not None:
             i = drag.axis.position
             if drag.kind == "resize":
@@ -1446,12 +1538,13 @@ class Scene(QObject):
         what = {"resize": self.tr("neue Größe"), "rotate": self.tr("Winkel")}.get(
             drag.kind, self.tr("Abstand")
         )
-        unit = "°" if drag.kind == "rotate" else " mm"
+        unit = "°" if drag.kind == "rotate" else "mm"
+        typed = typed_value.describe(self._typed, unit) if self._typed else "…"
         self.status_message.emit(
-            self.tr("Eingabe {0}: {1}{2}   (Enter: übernehmen, Esc: abbrechen)").format(
-                what, self._typed or "…", unit
-            )
+            self.tr("Eingabe {0}: {1}   (Enter: übernehmen, Esc: abbrechen)").format(what, typed)
         )
+        self._show_label(typed)
+        self.viewport.render()
 
     def hover(self, x: int, y: int) -> None:
         on_gizmo = self._hover_gizmo(x, y)
@@ -1589,7 +1682,7 @@ class Scene(QObject):
 
     def escape(self) -> None:
         """Esc: stop what runs; with nothing running clear the selection."""
-        if self._drag is not None or self._rubber.visible:
+        if self._drag is not None or self._rubber.visible or self._typed:
             self.cancel()
             return
         self.cancel()
@@ -1605,7 +1698,10 @@ class Scene(QObject):
         drag, self._drag = self._drag, None
         self._press = None
         self._press_board = self._press_point = None
-        self._typed = ""
+        typed, self._typed = self._typed, ""
+        self._hide_label()
+        if typed and drag is None:
+            self.status_message.emit(self.tr("Eingabe verworfen"))
         if drag is not None:
             self._color_arrows(None)
             self._color_handles(None)

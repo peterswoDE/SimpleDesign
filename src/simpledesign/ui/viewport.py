@@ -326,6 +326,8 @@ class Viewport(QtInteractor):
 
     # A furniture template was dropped: (template key, x, y in widget pixels).
     template_dropped = Signal(str, int, int)
+    # Enter or Space with nothing to apply: repeat the last command.
+    repeat_requested = Signal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent, auto_update=False, multi_samples=8)
@@ -358,7 +360,25 @@ class Viewport(QtInteractor):
         if handler is not None and handler.type_key(event.key(), event.text()):
             event.accept()
             return
+        repeat = (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space)
+        if event.key() in repeat and self.interaction_style.idle:
+            self.repeat_requested.emit()
+            event.accept()
+            return
         super().keyPressEvent(event)  # type: ignore[no-untyped-call]
+
+    def event(self, event: QEvent) -> bool:
+        # While a value is typed its keys ("m" of "60cm", digits, Enter) go to
+        # the input, not to the shortcuts of the same keys (M: measure …).
+        if event.type() == QEvent.Type.ShortcutOverride and isinstance(event, QKeyEvent):
+            wants = getattr(self.interaction_style.pointer_handler, "wants_key", None)
+            plain = event.modifiers() & ~Qt.KeyboardModifier.ShiftModifier == (
+                Qt.KeyboardModifier.NoModifier
+            )
+            if plain and callable(wants) and wants(event.key(), event.text()):
+                event.accept()
+                return True
+        return bool(super().event(event))
 
     def leaveEvent(self, event: QEvent) -> None:
         # the part under the cursor is no longer under it

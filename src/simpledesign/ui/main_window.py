@@ -120,6 +120,7 @@ class MainWindow(QMainWindow):
         self.scene.status_message.connect(self._show_status)
         self.scene.context_menu_requested.connect(self.show_view_menu)
         self.viewport.template_dropped.connect(self.drop_template)
+        self.viewport.repeat_requested.connect(self.repeat_last_tool)
         self.navigation_hint = QLabel(
             self.tr(
                 "Links ziehen: drehen · Umschalt+ziehen: Rechteck · Rechts/Mitte ziehen: "
@@ -344,6 +345,16 @@ class MainWindow(QMainWindow):
         self.action_redo = self.undo_stack.createRedoAction(self, self.tr("&Wiederholen"))
         self.action_redo.setShortcut(QKeySequence.StandardKey.Redo)
         self.action_redo.setIcon(icon(pixmap.SP_ArrowForward))
+
+        self._last_tool_action: QAction | None = None
+        self.action_repeat = QAction(self.tr("Letzten Befehl &wiederholen"), self)
+        self.action_repeat.setToolTip(
+            self.tr(
+                "Das zuletzt benutzte Werkzeug erneut starten (Enter oder Leertaste im 3D-Bild)"
+            )
+        )
+        self.action_repeat.setEnabled(False)
+        self.action_repeat.triggered.connect(self.repeat_last_tool)
 
         self.action_select_all = QAction(self.tr("&Alles auswählen"), self)
         self.action_select_all.setShortcut(QKeySequence.StandardKey.SelectAll)
@@ -669,7 +680,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_quit)
 
         edit_menu = menu_bar.addMenu(self.tr("&Bearbeiten"))
-        edit_menu.addActions([self.action_undo, self.action_redo])
+        edit_menu.addActions([self.action_undo, self.action_redo, self.action_repeat])
         edit_menu.addSeparator()
         edit_menu.addActions([self.action_select_all, self.action_select_none])
         edit_menu.addSeparator()
@@ -945,6 +956,9 @@ class MainWindow(QMainWindow):
         """Context menu of the 3D view (right click)."""
         menu = QMenu(self)
         tree = self.tree_panel
+        if self.action_repeat.isEnabled():
+            menu.addAction(self.action_repeat)
+            menu.addSeparator()
         if self.controller.selection:
             menu.addActions([tree.action_rename, tree.action_duplicate, tree.action_delete])
             menu.addAction(self.action_array)
@@ -978,6 +992,7 @@ class MainWindow(QMainWindow):
 
         def toggled(on: bool) -> None:
             if on:
+                self._remember_tool(action)
                 self.scene.start_tool(make())
                 self.viewport.setFocus()
             elif self.scene.tool is not None and not any(
@@ -987,6 +1002,19 @@ class MainWindow(QMainWindow):
 
         action.toggled.connect(toggled)
         return action
+
+    def _remember_tool(self, action: QAction) -> None:
+        self._last_tool_action = action
+        name = action.text().replace("&", "").removesuffix("…")
+        self.action_repeat.setText(self.tr("Wiederholen: {0}").format(name))
+        self.action_repeat.setEnabled(True)
+
+    def repeat_last_tool(self) -> None:
+        """Enter / Space in the 3D view: the last click tool once more."""
+        action = self._last_tool_action
+        if action is None or self.scene.tool is not None:
+            return
+        action.setChecked(True)
 
     def _sync_tool_actions(self) -> None:
         if self.scene.tool is None:

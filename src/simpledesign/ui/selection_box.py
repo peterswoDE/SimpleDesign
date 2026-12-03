@@ -65,14 +65,8 @@ class RubberBand:
     """The rectangle drawn while dragging (2D, on top of everything)."""
 
     def __init__(self, renderer: vtkRenderer) -> None:
-        # an own top layer: in the 3D layers the parts would hide the lines
-        window = renderer.GetRenderWindow()
-        layer = window.GetNumberOfLayers()
-        window.SetNumberOfLayers(layer + 1)
-        self.renderer = vtkRenderer()
-        self.renderer.SetLayer(layer)
-        self.renderer.InteractiveOff()
-        window.AddRenderer(self.renderer)
+        """``renderer``: a 2D top layer (in the 3D layers parts hide the lines)."""
+        self.renderer = renderer
         self._points = vtkPoints()
         self._points.SetNumberOfPoints(4)
         lines = vtkCellArray()

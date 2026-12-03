@@ -31,6 +31,7 @@ from simpledesign.core.model import fit, front, transform
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.machining import fitting_holes
 from simpledesign.core.model.part import Axis
+from simpledesign.ui import typed_value
 from simpledesign.ui.texts import number
 
 if TYPE_CHECKING:
@@ -96,6 +97,10 @@ class Tool:
         self.scene.end_tool()
 
     def type_key(self, key: int, text: str) -> bool:
+        return False
+
+    def wants_key(self, key: int, text: str) -> bool:
+        """The key belongs to a typed value: it must not trigger a shortcut."""
         return False
 
     def scene_rebuilt(self) -> None:
@@ -189,10 +194,7 @@ class InsertTool(Tool):
         return plan
 
     def _typed_value(self) -> float | None:
-        try:
-            return float(self.typed)
-        except ValueError:
-            return None
+        return typed_value.value(self.typed)
 
     def _show(self, plan: fit.InsertPlan | None) -> None:
         self.plan = plan
@@ -214,7 +216,7 @@ class InsertTool(Tool):
                 number(self.scene.controller.groove.depth),
             )
         elif self.typed:
-            where = _tr("Abstand {0} mm (getippt)").format(self.typed)
+            where = _tr("Abstand {0} (getippt)").format(typed_value.describe(self.typed))
         elif plan.centred:
             where = _tr("mittig")
         else:
@@ -243,7 +245,15 @@ class InsertTool(Tool):
         scene = self.scene
         scene.controller.insert_board(plan, self.material_id, self.thickness_formula)
         self.typed = ""
+        scene.cursor_label.hide()
         self._show(None)
+
+    def wants_key(self, key: int, text: str) -> bool:
+        if self.kind == fit.InsertKind.BACK:
+            return False
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Backspace):
+            return bool(self.typed)
+        return typed_value.accepts(self.typed, text)
 
     def type_key(self, key: int, text: str) -> bool:
         if self.kind == fit.InsertKind.BACK:
@@ -254,12 +264,17 @@ class InsertTool(Tool):
             return True
         if key == Qt.Key.Key_Backspace:
             self.typed = self.typed[:-1]
-        elif text and text in "0123456789.,":
-            self.typed += "." if text == "," else text
+        elif typed_value.accepts(self.typed, text):
+            self.typed = typed_value.add(self.typed, text)
         else:
             return False
         if self._last is not None:
             self._show(self.plan_at(*self._last))
+            if self.typed:
+                self.scene.cursor_label.show(typed_value.describe(self.typed), *self._last)
+            else:
+                self.scene.cursor_label.hide()
+            self.scene.viewport.render()
         return True
 
 
@@ -1167,8 +1182,26 @@ class SetDistanceTool(FaceMeasureTool):
             _tr(
                 "Abstand jetzt {0} mm – neuen Abstand tippen: {1}_   "
                 "(Enter: „{2}“ verschieben, Esc: abbrechen)"
-            ).format(number(abs(second.value - first.value)), self.typed, name)
+            ).format(
+                number(abs(second.value - first.value)),
+                typed_value.describe(self.typed) if self.typed else "",
+                name,
+            )
         )
+        label = self.scene.cursor_label
+        if self.typed:
+            x, y = self.scene.viewport.iren.interactor.GetEventPosition()
+            label.show(typed_value.describe(self.typed), x, y)
+        else:
+            label.hide()
+        self.scene.viewport.render()
+
+    def wants_key(self, key: int, text: str) -> bool:
+        if self.target is None:
+            return False
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Backspace):
+            return True
+        return typed_value.accepts(self.typed, text)
 
     def type_key(self, key: int, text: str) -> bool:
         if self.target is None:
@@ -1178,8 +1211,8 @@ class SetDistanceTool(FaceMeasureTool):
             return True
         if key == Qt.Key.Key_Backspace:
             self.typed = self.typed[:-1]
-        elif text and text in "0123456789.,":
-            self.typed += "." if text == "," else text
+        elif typed_value.accepts(self.typed, text):
+            self.typed = typed_value.add(self.typed, text)
         else:
             return False
         self._prompt()
@@ -1189,11 +1222,11 @@ class SetDistanceTool(FaceMeasureTool):
         """Move the part to the typed distance; False if nothing valid was typed."""
         if self.target is None:
             return False
-        try:
-            distance = float(self.typed)
-        except ValueError:
+        distance = typed_value.value(self.typed)
+        if distance is None:
             self.scene.status_message.emit(_tr("Bitte zuerst den neuen Abstand tippen"))
             return False
+        self.scene.cursor_label.hide()
         first, second = self.target
         shift = distance_shift(first, second, distance)
         delta = [0.0, 0.0, 0.0]
