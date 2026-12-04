@@ -95,7 +95,7 @@ def collect_commands(menu_bar: QMenuBar, extra: Iterable[QAction] = ()) -> list[
                 continue
             seen.add(id(action))
             tip = action.property(_TIP)
-            tip_text = str(tip) if tip else action.toolTip()
+            tip_text = str(tip) if tip is not None else action.toolTip()
             commands.append(Command(action, title, path, "" if tip_text == title else tip_text))
 
     for action in menu_bar.actions():

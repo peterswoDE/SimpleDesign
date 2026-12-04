@@ -108,19 +108,48 @@ def test_split_action_in_one_step(qtbot: QtBot) -> None:
     c.undo_stack.setClean()
 
 
-def test_toolbar_labels_show_shortcuts(qtbot: QtBot) -> None:
+def test_toolbar_tooltips_show_shortcuts(qtbot: QtBot) -> None:
     from simpledesign.ui.main_window import MainWindow
 
     window = MainWindow()
     qtbot.addWidget(window)
-    assert {"file", "edit", "insert", "fit", "tools", "view"} <= set(window.toolbars)
+    assert {"quick", "insert", "fit", "modify", "measure", "views", "display"} <= set(
+        window.toolbars
+    )
     action = window.action_measure
-    assert action in window.toolbars["tools"].actions()
-    assert action.iconText() == "Messen (M)"
-    assert action.toolTip().endswith("(M)")
-    assert window.action_split.iconText() == "Auftrennen (A)"
-    assert window.action_insert_back.iconText() == "Rückwand"  # no shortcut
+    assert action in window.toolbars["measure"].actions()
+    assert action.iconText() == "Messen"  # the button stays short …
+    assert action.toolTip().splitlines()[0] == "Messen (M)"  # … the tooltip names the key
+    assert len(action.toolTip().splitlines()) == 2  # and says what it does
+    assert window.action_split.toolTip().startswith("An Auswahl auftrennen (A)\n")
+    assert window.action_insert_back.toolTip().splitlines()[0] == "Rückwand einpassen"
     action.setShortcut(QKeySequence("Ctrl+M"))  # e.g. from the shortcuts dialog
-    assert action.iconText() == "Messen (Strg+M)"
+    assert action.toolTip().splitlines()[0] == "Messen (Strg+M)"
     assert action.toolTip().count("(") == 1
-    assert action.text() == "&Messen"  # menus keep their own text
+
+
+def test_ribbon_tabs_remember_the_last_one(qtbot: QtBot) -> None:
+    from simpledesign.ui.main_window import MainWindow
+
+    window = MainWindow()
+    qtbot.addWidget(window)
+    ribbon = window.ribbon
+    assert [ribbon.tabs.tabText(i) for i in range(ribbon.tabs.count())] == [
+        "Modell",
+        "Prüfen",
+        "Ansicht",
+        "Ausgabe",
+    ]
+    ribbon.tabs.setCurrentIndex(2)
+    assert ribbon.pages.currentIndex() == 2
+    assert window.view_actions["iso"] in window.toolbars["views"].actions()
+    other = MainWindow()
+    qtbot.addWidget(other)
+    assert other.ribbon.tabs.currentIndex() == 2
+    other.ribbon.tabs.setCurrentIndex(0)
+    # every command on the bar has an icon; menus behind buttons open at once
+    for bar in window.toolbars.values():
+        for action in bar.actions():
+            if not action.isSeparator() and not action.text().startswith("Schnell"):
+                assert not action.icon().isNull(), action.text()
+    assert window.action_arrange_menu.menu() is window.arrange_menu

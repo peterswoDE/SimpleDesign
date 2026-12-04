@@ -25,7 +25,6 @@ from PySide6.QtWidgets import (
     QStyle,
     QTabBar,
     QToolBar,
-    QToolButton,
     QWidget,
 )
 
@@ -39,6 +38,7 @@ from simpledesign.core.model.arrange import AlignMode
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import format_number
 from simpledesign.core.templates.template import Template
+from simpledesign.ui import icons
 from simpledesign.ui.array_dialog import ArrayDialog
 from simpledesign.ui.assembly_pdf import write_assembly_pdf
 from simpledesign.ui.command_palette import CommandPalette, collect_commands
@@ -52,6 +52,7 @@ from simpledesign.ui.library_panel import LibraryPanel
 from simpledesign.ui.materials_dialog import MaterialsDialog
 from simpledesign.ui.parameters_panel import ParametersPanel
 from simpledesign.ui.properties_panel import PropertiesPanel
+from simpledesign.ui.ribbon import Ribbon, RibbonPage
 from simpledesign.ui.scene import Scene
 from simpledesign.ui.settings_dialog import (
     Preferences,
@@ -81,7 +82,7 @@ VIEWPORT_MIN_WIDTH = 320
 VIEWPORT_MIN_HEIGHT = 200
 # Saved panel layouts of an older version are not restored (version 1 could
 # leave the 3D view squeezed to nothing, version 2 the properties panel).
-LAYOUT_VERSION = 3
+LAYOUT_VERSION = 4
 _LEFT = Qt.DockWidgetArea.LeftDockWidgetArea
 _RIGHT = Qt.DockWidgetArea.RightDockWidgetArea
 
@@ -722,7 +723,7 @@ class MainWindow(QMainWindow):
         self.arrange_menu = menu_bar.addMenu(self.tr("An&ordnen"))
         self._fill_arrange_menu(self.arrange_menu)
 
-        joint_menu = menu_bar.addMenu(self.tr("&Verbindung"))
+        joint_menu = self.joint_menu = menu_bar.addMenu(self.tr("&Verbindung"))
         joint_menu.addActions(list(self.joints_panel.add_actions.values()))
         joint_menu.addSeparator()
         joint_menu.addActions(list(self.joints_panel.fitting_actions.values()))
@@ -772,34 +773,89 @@ class MainWindow(QMainWindow):
         help_menu.addAction(self.action_about)
 
     def _create_toolbar(self) -> None:
-        """Small titled tool groups in two rows; buttons show their shortcut."""
-        groups: list[tuple[str, str, list[QAction]] | None] = [
-            ("file", self.tr("Datei"), [self.action_new, self.action_open, self.action_save]),
-            ("edit", self.tr("Bearbeiten"), [self.action_undo, self.action_redo]),
+        """The command bar: quick access, tabs with icon groups, search."""
+        for action, name, short in (
+            (self.action_new, "new", ""),
+            (self.action_open, "open", ""),
+            (self.action_save, "save", ""),
+            (self.action_undo, "undo", ""),
+            (self.action_redo, "redo", ""),
+            (self.action_command_search, "search", self.tr("Befehl suchen   Strg+K")),
+            (self.action_add_board, "board", ""),
+            (self.action_add_sketch_part, "sketch", self.tr("Skizzenteil")),
+            (self.action_insert_template, "template", self.tr("Vorlage")),
+            (self.action_add_group, "group", ""),
+            (self.action_add_parameter, "parameter", ""),
+            (self.action_insert_divider, "divider", self.tr("Trennwand")),
+            (self.action_insert_shelf, "shelf", self.tr("Fachboden")),
+            (self.action_insert_back, "back", self.tr("Rückwand")),
+            (self.action_insert_door, "door", self.tr("Tür")),
+            (self.action_insert_drawer, "drawer", self.tr("Schublade")),
+            (self.action_split, "split", self.tr("Auftrennen")),
+            (self.action_rotate_mode, "rotate", self.tr("Drehen")),
+            (self.action_set_distance, "distance", self.tr("Abstand")),
+            (self.action_extend, "extend", self.tr("Bis Fläche")),
+            (self.action_array, "array", self.tr("Reihe")),
+            (self.action_measure, "measure", self.tr("Messen")),
+            (self.action_measure_points, "measure_points", self.tr("Punkte")),
+            (self.action_collisions, "collisions", self.tr("Kollisionen")),
+            (self.action_simulation, "simulation", self.tr("Simulation")),
+            (self.action_hardware, "hardware", self.tr("Beschläge")),
+            (self.view_actions["front"], "view_front", ""),
+            (self.view_actions["top"], "view_top", ""),
+            (self.view_actions["right"], "view_right", ""),
+            (self.view_actions["iso"], "view_iso", self.tr("Iso")),
+            (self.action_fit, "fit", self.tr("Alles")),
+            (self.action_isolate, "isolate", self.tr("Isolieren")),
+            (self.action_xray, "xray", self.tr("Röntgen")),
+            (self.action_explode, "explode", self.tr("Explosion")),
+            (self.action_section, "section", self.tr("Schnitt")),
+            (self.action_drawing, "drawing", self.tr("Zeichnung")),
+            (self.action_labels, "labels", self.tr("Etiketten")),
+            (self.action_assembly, "assembly", self.tr("Montage")),
+            (self.cutlist_panel.export_action, "cutlist", self.tr("Zuschnittliste")),
+            (self.cutlist_panel.cnc_action, "export", self.tr("CNC (DXF)")),
+            (self.action_export, "export", self.tr("3D-Modell")),
+        ):
+            action.setIcon(icons.icon(name))
+            if short:
+                action.setIconText(short)
+            show_shortcut(action)
+        # menus as buttons: arranging and joints have too many variants
+        self.action_arrange_menu = QAction(icons.icon("arrange"), self.tr("Anordnen"), self)
+        self.action_arrange_menu.setToolTip(self.tr("Ausrichten und verteilen (ab zwei Teilen)"))
+        self.action_arrange_menu.setMenu(self.arrange_menu)
+        self.action_joint_menu = QAction(icons.icon("joint"), self.tr("Verbindung"), self)
+        self.action_joint_menu.setToolTip(
+            self.tr("Dübel, Schrauben, Nut, Beschläge zwischen den gewählten Teilen")
+        )
+        self.action_joint_menu.setMenu(self.joint_menu)
+
+        ribbon = self.ribbon = Ribbon()
+        ribbon.quick.addActions([self.action_new, self.action_open, self.action_save])
+        ribbon.quick.addSeparator()
+        ribbon.quick.addActions([self.action_undo, self.action_redo])
+        ribbon.set_search_action(self.action_command_search)
+        self.toolbars: dict[str, QToolBar] = {"quick": ribbon.quick}
+        model = ribbon.add_page(self.tr("Modell"))
+        check = ribbon.add_page(self.tr("Prüfen"))
+        view = ribbon.add_page(self.tr("Ansicht"))
+        output = ribbon.add_page(self.tr("Ausgabe"))
+        groups: list[tuple[RibbonPage, str, str, list[QAction]]] = [
             (
+                model,
                 "insert",
                 self.tr("Einfügen"),
                 [
                     self.action_add_board,
                     self.action_add_sketch_part,
+                    self.action_insert_template,
                     self.action_add_group,
                     self.action_add_parameter,
-                    self.action_insert_template,
                 ],
             ),
-            ("check", self.tr("Prüfen"), [self.action_collisions]),
             (
-                "tools",
-                self.tr("Werkzeuge"),
-                [
-                    self.action_rotate_mode,
-                    self.action_measure,
-                    self.action_set_distance,
-                    self.action_extend,
-                ],
-            ),
-            None,  # second row
-            (
+                model,
                 "fit",
                 self.tr("Einpassen"),
                 [
@@ -812,61 +868,64 @@ class MainWindow(QMainWindow):
                 ],
             ),
             (
-                "view",
-                self.tr("Ansicht"),
+                model,
+                "modify",
+                self.tr("Ändern"),
                 [
-                    self.action_isolate,
-                    self.action_xray,
-                    self.action_explode,
-                    self.action_section,
-                    self.action_simulation,
-                    *self.view_actions.values(),
+                    self.action_rotate_mode,
+                    self.action_set_distance,
+                    self.action_extend,
+                    self.action_array,
+                    self.action_arrange_menu,
+                    self.action_joint_menu,
                 ],
             ),
+            (
+                check,
+                "measure",
+                self.tr("Messen"),
+                [self.action_measure, self.action_measure_points],
+            ),
+            (
+                check,
+                "check",
+                self.tr("Prüfen"),
+                [self.action_collisions, self.action_simulation, self.action_hardware],
+            ),
+            (
+                view,
+                "views",
+                self.tr("Blickrichtung"),
+                [*self.view_actions.values(), self.action_fit],
+            ),
+            (
+                view,
+                "display",
+                self.tr("Darstellung"),
+                [self.action_isolate, self.action_xray, self.action_explode, self.action_section],
+            ),
+            (
+                output,
+                "plans",
+                self.tr("Pläne"),
+                [self.action_drawing, self.action_labels, self.action_assembly],
+            ),
+            (
+                output,
+                "production",
+                self.tr("Fertigung"),
+                [self.cutlist_panel.export_action, self.cutlist_panel.cnc_action],
+            ),
+            (output, "export", self.tr("Export"), [self.action_export]),
         ]
-        # shorter button labels: the group title says the rest
-        for action, short in (
-            (self.action_insert_divider, self.tr("Trennwand")),
-            (self.action_insert_shelf, self.tr("Fachboden")),
-            (self.action_insert_back, self.tr("Rückwand")),
-            (self.action_insert_door, self.tr("Tür")),
-            (self.action_insert_drawer, self.tr("Schublade")),
-            (self.action_split, self.tr("Auftrennen")),
-            (self.action_isolate, self.tr("Isolieren")),
-            (self.action_xray, self.tr("Röntgen")),
-            (self.action_explode, self.tr("Explosion")),
-            (self.action_section, self.tr("Schnitt")),
-            (self.view_actions["iso"], self.tr("Iso")),
-        ):
-            action.setIconText(short)
-        self.toolbars: dict[str, QToolBar] = {}
-        for group in groups:
-            if group is None:
-                self.addToolBarBreak()
-                continue
-            name, title, actions = group
-            toolbar = self.addToolBar(title)
-            toolbar.setObjectName(f"toolbar_{name}")
-            toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-            label = QLabel(title)
-            label.setObjectName("toolbar_title")
-            label.setStyleSheet("color: gray; font-size: 8pt; padding: 0 4px;")
-            toolbar.addWidget(label)
-            for action in actions:
-                toolbar.addAction(action)
-                show_shortcut(action)
-            self.toolbars[name] = toolbar
-        # these icons speak for themselves (tooltip names them): room for more
-        for name, action in (
-            ("file", self.action_new),
-            ("file", self.action_open),
-            ("file", self.action_save),
-            ("edit", self.action_undo),
-            ("edit", self.action_redo),
-        ):
-            button = self.toolbars[name].widgetForAction(action)
-            if isinstance(button, QToolButton):
-                button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly)
+        for page, name, title, actions in groups:
+            self.toolbars[name] = page.add_group(title, actions)
+        ribbon.restore()
+        bar = self.addToolBar(self.tr("Befehlsleiste"))
+        bar.setObjectName("toolbar_ribbon")
+        bar.setMovable(False)
+        bar.setFloatable(False)
+        bar.addWidget(ribbon)
 
     # ------------------------------------------------------------------ editing
     def _target_group(self) -> str | None:
