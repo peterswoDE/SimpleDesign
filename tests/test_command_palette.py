@@ -67,3 +67,26 @@ def test_disabled_commands_come_last_and_do_not_run(window: MainWindow, qtbot: Q
     assert "Auswahl" in palette.hint.text()
     QTest.keyClick(palette.field, Qt.Key.Key_Down)
     assert palette.results.currentItem() is not palette.results.topLevelItem(0)
+
+
+def test_shows_and_opens_the_place_on_the_command_bar(window: MainWindow, qtbot: QtBot) -> None:
+    window.ribbon.tabs.setCurrentIndex(2)  # "Ansicht"
+    palette = window.show_command_palette()
+    QTest.keyClicks(palette.field, "fachboden")
+    command = palette.current()
+    assert command is not None and command.action is window.action_insert_shelf
+    assert command.bar == "Modell \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} Einpassen"
+    assert (
+        palette.results.currentItem().text(1)
+        == "Modell \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} Einpassen"
+    )  # type: ignore[union-attr]
+    assert not palette.results.currentItem().icon(0).isNull()  # type: ignore[union-attr]
+    QTest.keyClick(palette.field, Qt.Key.Key_Return)
+    assert window.ribbon.tabs.currentIndex() == 0  # the tab with the command
+    button = window.toolbars["fit"].widgetForAction(window.action_insert_shelf)
+    assert "highlight" in button.styleSheet()  # flashed, to be found next time
+    window.scene.end_tool()
+    # found by the name of its group on the bar, too
+    palette = window.show_command_palette()
+    QTest.keyClicks(palette.field, "darstellung")
+    assert window.action_xray in [c.action for c in palette.shown()]

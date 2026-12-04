@@ -9,10 +9,10 @@ matter ("tur" finds "Tür"); the last used commands come first.
 from __future__ import annotations
 
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QSettings, Qt
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QKeyEvent
 from PySide6.QtWidgets import (
     QDialog,
@@ -54,6 +54,7 @@ class Command:
     name: str
     path: str  # menu path, e.g. "Einfügen"
     tip: str
+    bar: str = ""  # place on the command bar, e.g. "Modell > Einpassen"
 
     @property
     def key(self) -> str:
@@ -61,7 +62,7 @@ class Command:
 
     def score(self, words: list[str]) -> int | None:
         """Higher is better; None: does not match all words."""
-        name, rest = fold(self.name), fold(f"{self.path} {self.tip}")
+        name, rest = fold(self.name), fold(f"{self.path} {self.bar} {self.tip}")
         score = 0
         for word in words:
             if name.startswith(word):
@@ -77,8 +78,14 @@ class Command:
         return score
 
 
-def collect_commands(menu_bar: QMenuBar, extra: Iterable[QAction] = ()) -> list[Command]:
-    """All commands of the menu bar (submenus included), each once."""
+def collect_commands(
+    menu_bar: QMenuBar,
+    extra: Iterable[QAction] = (),
+    locate: Callable[[QAction], str] = lambda _action: "",
+) -> list[Command]:
+    """All commands of the menu bar (submenus included), each once.
+
+    ``locate`` names where a command sits on the command bar."""
     commands: list[Command] = []
     seen: set[int] = set()
 
@@ -96,7 +103,8 @@ def collect_commands(menu_bar: QMenuBar, extra: Iterable[QAction] = ()) -> list[
             seen.add(id(action))
             tip = action.property(_TIP)
             tip_text = str(tip) if tip is not None else action.toolTip()
-            commands.append(Command(action, title, path, "" if tip_text == title else tip_text))
+            tip_text = "" if tip_text == title else tip_text
+            commands.append(Command(action, title, path, tip_text, locate(action)))
 
     for action in menu_bar.actions():
         menu = action.menu()
@@ -105,7 +113,9 @@ def collect_commands(menu_bar: QMenuBar, extra: Iterable[QAction] = ()) -> list[
     for action in extra:
         if id(action) not in seen:
             seen.add(id(action))
-            commands.append(Command(action, clean_text(action), "", action.toolTip()))
+            commands.append(
+                Command(action, clean_text(action), "", action.toolTip(), locate(action))
+            )
     return commands
 
 
@@ -141,6 +151,8 @@ def search(commands: list[Command], query: str) -> list[Command]:
 
 class CommandPalette(QDialog):
     """Search field with the matching commands below it."""
+
+    ran = Signal(object)  # the Command just run
 
     def __init__(self, commands: list[Command], parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -180,7 +192,8 @@ class CommandPalette(QDialog):
             if not isValid(command.action) or not command.action.isVisible():
                 continue
             keys = shortcut_text(command.action.shortcut())
-            item = QTreeWidgetItem([command.name, command.path, keys])
+            item = QTreeWidgetItem([command.name, command.bar or command.path, keys])
+            item.setIcon(COL_NAME, command.action.icon())
             item.setData(COL_NAME, Qt.ItemDataRole.UserRole, command)
             item.setToolTip(COL_NAME, command.tip)
             item.setForeground(COL_PATH, self.palette().placeholderText())
@@ -224,6 +237,7 @@ class CommandPalette(QDialog):
         remember_command(command)
         self.accept()
         command.action.trigger()
+        self.ran.emit(command)
         return True
 
     def _move(self, step: int) -> None:

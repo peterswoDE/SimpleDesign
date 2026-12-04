@@ -1113,10 +1113,11 @@ class MainWindow(QMainWindow):
         """Command search: at the top of the 3D view, like a search field."""
         commands = [
             c
-            for c in collect_commands(self.menuBar())
+            for c in collect_commands(self.menuBar(), locate=self.ribbon.location)
             if c.action is not self.action_command_search
         ]
         palette = CommandPalette(commands, self)
+        palette.ran.connect(lambda command: self.ribbon.show_action(command.action))
         palette.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         top = self.viewport.mapToGlobal(QPoint(0, 0))
         palette.move(top.x() + (self.viewport.width() - palette.width()) // 2, top.y() + 8)

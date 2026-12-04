@@ -12,8 +12,9 @@ the tooltip, as in Fusion or Shapr3D, so the buttons stay short.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 
-from PySide6.QtCore import QSettings, QSize, Qt
+from PySide6.QtCore import QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFrame,
@@ -26,10 +27,20 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 ICON_SIZE = 24
 QUICK_ICON_SIZE = 18
 _SETTING = "ribbon/tab"
+FLASH_MS = 1500
+FLASH_STYLE = (
+    "background: palette(highlight); color: palette(highlighted-text); border-radius: 3px;"
+)
+
+
+def _unflash(button: QWidget) -> None:
+    if isValid(button):
+        button.setStyleSheet("")
 
 
 class RibbonPage(QWidget):
@@ -110,6 +121,39 @@ class Ribbon(QWidget):
         self.pages.addWidget(page)
         self.tabs.addTab(title)
         return page
+
+    def place_of(self, action: QAction) -> tuple[int, QToolBar] | None:
+        """The tab index and button group holding ``action``, None if not on the bar."""
+        for index in range(self.pages.count()):
+            page = self.pages.widget(index)
+            if page is None:
+                continue
+            for bar in page.findChildren(QToolBar):
+                if action in bar.actions():
+                    return index, bar
+        return None
+
+    def location(self, action: QAction) -> str:
+        """``"Modell \u203a Einpassen"`` for a command on the bar, else ``""``."""
+        place = self.place_of(action)
+        if place is None:
+            return ""
+        index, bar = place
+        return f"{self.tabs.tabText(index)} \u203a {bar.windowTitle()}"
+
+    def show_action(self, action: QAction) -> bool:
+        """Open the tab with ``action`` and flash its button briefly, so a command
+        found by the search is found on the bar next time."""
+        place = self.place_of(action)
+        if place is None:
+            return False
+        index, bar = place
+        self.tabs.setCurrentIndex(index)
+        button = bar.widgetForAction(action)
+        if button is not None:
+            button.setStyleSheet(FLASH_STYLE)
+            QTimer.singleShot(FLASH_MS, partial(_unflash, button))
+        return True
 
     def restore(self) -> None:
         """Open the tab used last; from now on remember the open tab."""
