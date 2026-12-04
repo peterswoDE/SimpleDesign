@@ -81,6 +81,11 @@ SHAPES: dict[str, str] = {
     "measure_points": '<circle cx="5" cy="18" r="2" fill="A"/>'
     '<circle cx="19" cy="6" r="2" fill="A"/>'
     '<path d="M7 16.5 17 7.5" stroke-dasharray="2 2"/>',
+    "dimension": '<rect x="3" y="14" width="18" height="7" fill="A"/>'
+    '<path d="M3 4v7M21 4v7M3 7.5h18M6 5.5 3 7.5l3 2M18 5.5l3 2-3 2"/>',
+    "dimensions_shown": '<path d="M3 5v6M21 5v6M3 8h18"/><rect x="8" y="5" width="8" height="6" '
+    'fill="W"/><path d="M2 17c3-3.5 7-5 10-5s7 1.5 10 5c-3 3.5-7 5-10 5s-7-1.5-10-5Z"/>'
+    '<circle cx="12" cy="17" r="2.5" fill="A"/>',
     "collisions": '<rect x="3" y="3" width="12" height="12"/>'
     '<rect x="9" y="9" width="12" height="12"/>'
     '<rect x="9" y="9" width="6" height="6" fill="W"/>',

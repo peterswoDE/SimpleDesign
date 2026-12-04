@@ -88,7 +88,10 @@ def create_menus(window: MainWindow) -> None:
     view_menu.addActions([tree.action_toggle_visible, tree.action_transparent])
     view_menu.addAction(window.action_snap)
     view_menu.addAction(window.action_rotate_mode)
-    view_menu.addActions([window.action_measure, window.action_measure_points])
+    view_menu.addActions(
+        [window.action_measure, window.action_measure_points, window.action_dimension]
+    )
+    view_menu.addAction(window.action_show_dimensions)
     view_menu.addActions([window.action_simulation, window.action_hardware])
     view_menu.addSeparator()
     view_menu.addActions(

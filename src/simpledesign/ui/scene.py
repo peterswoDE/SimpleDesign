@@ -53,6 +53,7 @@ from simpledesign.core.model.machining import HardwareSolid, PartShape, hardware
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import add_offset
 from simpledesign.ui import guides, hud, selection_box, typed_value
+from simpledesign.ui.dimension_view import DimensionView
 from simpledesign.ui.texts import number
 from simpledesign.ui.tools import Tool
 from simpledesign.ui.viewport import Viewport, world_per_pixel
@@ -82,6 +83,7 @@ HATCH_TEXELS = 32
 UNIT = {Axis.X: (1.0, 0.0, 0.0), Axis.Y: (0.0, 1.0, 0.0), Axis.Z: (0.0, 0.0, 1.0)}
 AXES = (Axis.X, Axis.Y, Axis.Z)
 # Arrow keys lock a move to an axis (SketchUp: right = red, left = green, up = blue).
+DELETE_KEYS = (Qt.Key.Key_Delete.value, Qt.Key.Key_Backspace.value)
 LOCK_KEYS = {
     Qt.Key.Key_Right.value: Axis.X,
     Qt.Key.Key_Left.value: Axis.Y,
@@ -222,6 +224,8 @@ class Scene(QObject):
         self._collision_key: tuple[int, frozenset[str]] | None = None
 
         self._create_overlay()
+        self.dimensions = DimensionView(self.overlay)  # dimensions kept in the model
+        self.selected_dimension: str | None = None
         self._top = hud.top_layer(self.renderer)  # 2D: rectangle, cursor label
         self._rubber = selection_box.RubberBand(self._top)
         self.cursor_label = hud.CursorLabel(self._top)
@@ -566,6 +570,9 @@ class Scene(QObject):
         self._update_collisions(set() if self.exploded else set(self._board_actors))
         if self._section is not None:
             self._update_section()
+        if self.selected_dimension not in doc.dimensions or self.controller.selection:
+            self.selected_dimension = None
+        self.dimensions.update(doc, evaluation, self.selected_dimension)
         self._place_gizmo()
         if self.tool is not None:
             self.tool.scene_rebuilt()
@@ -1104,6 +1111,8 @@ class Scene(QObject):
             self._color_handles(handle)
             self.viewport.render()
             return True
+        if self._press_dimension(x, y):  # a label lies over the arrows
+            return True
         axis = self.arrow_at(x, y)
         if axis is not None and self._gizmo_origin is not None:
             drag = self._new_drag(list(self.controller.selection), self._gizmo_origin)
@@ -1114,6 +1123,37 @@ class Scene(QObject):
             self.viewport.render()
             return True
         return self._press_part(x, y)
+
+    # ============================================================= dimensions
+    def _press_dimension(self, x: int, y: int) -> bool:
+        """A click on a dimension's label selects it (Entf deletes it)."""
+        dimension_id = self.dimensions.hit(x, y, self.to_display)
+        if dimension_id is None:
+            if self.selected_dimension is not None:
+                self.select_dimension(None)
+            return False
+        self._press = None  # the release selects nothing else
+        self.select_dimension(dimension_id)
+        return True
+
+    def select_dimension(self, dimension_id: str | None) -> None:
+        if dimension_id is not None and self.controller.selection:
+            self.controller.set_selection([])
+        self.selected_dimension = dimension_id
+        if dimension_id is not None:
+            value = self.dimensions.values.get(dimension_id, 0.0)
+            self.status_message.emit(
+                self.tr("Bemaßung {0} mm   — Entf: löschen, Esc: abwählen").format(number(value))
+            )
+        self.rebuild()
+
+    def delete_selected_dimension(self) -> bool:
+        dimension_id, self.selected_dimension = self.selected_dimension, None
+        if dimension_id is None or dimension_id not in self.controller.doc.dimensions:
+            return False
+        self.controller.delete_dimensions([dimension_id])
+        self.status_message.emit(self.tr("Bemaßung gelöscht"))
+        return True
 
     def _press_part(self, x: int, y: int) -> bool:
         board_id, point = self.pick(x, y)
@@ -1535,6 +1575,8 @@ class Scene(QObject):
 
     def wants_key(self, key: int, text: str) -> bool:
         """The key belongs to a typed value, not to a shortcut."""
+        if self.selected_dimension is not None and int(key) in DELETE_KEYS:
+            return True  # Entf deletes the dimension, not the selected parts
         if not self.typeable():
             return False
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Backspace):
@@ -1542,6 +1584,8 @@ class Scene(QObject):
         return typed_value.accepts(self._typed, text)
 
     def type_key(self, key: int, text: str) -> bool:
+        if self.selected_dimension is not None and int(key) in DELETE_KEYS:
+            return self.delete_selected_dimension()
         if not self.typeable():
             return False
         if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -1788,7 +1832,10 @@ class Scene(QObject):
             self.cancel()
             return
         self.cancel()
-        if self.controller.selection:
+        if self.selected_dimension is not None:
+            self.select_dimension(None)
+            self.status_message.emit(self.tr("Auswahl aufgehoben"))
+        elif self.controller.selection:
             self.controller.set_selection([])
             self.status_message.emit(self.tr("Auswahl aufgehoben"))
 

@@ -23,6 +23,7 @@ from simpledesign.core.materials.edgeband import BandEdge, EdgeBand, builtin_edg
 from simpledesign.core.materials.library import DEFAULT_MATERIAL_ID, builtin_material
 from simpledesign.core.materials.material import Material
 from simpledesign.core.model import fitting as fittings
+from simpledesign.core.model.dimension import Dimension, FaceRef
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.joint import Joint, JointKind, default_params
 from simpledesign.core.model.part import (
@@ -88,6 +89,7 @@ class Document:
         self.edge_bands: dict[str, EdgeBand] = {}
         self.joints: dict[str, Joint] = {}
         self.fittings: dict[str, Fitting] = {}
+        self.dimensions: dict[str, Dimension] = {}
         self.cut_settings = CutSettings()
         # Variants: name -> stored formula per parameter id (see variants.py).
         self.variants: dict[str, dict[str, str]] = {}
@@ -544,7 +546,18 @@ class Document:
         for fitting in list(self.fittings.values()):
             if any(b not in self.boards for b in fitting.board_ids()):
                 del self.fittings[fitting.id]
+        # Dimensions to deleted parts go too.
+        for obj_id in removed:
+            self.dimensions.pop(obj_id, None)
+        for dimension in list(self.dimensions.values()):
+            if not dimension.board_ids() <= self.boards.keys():
+                del self.dimensions[dimension.id]
         self.prune_materials()
+
+    def add_dimension(self, first: FaceRef, second: FaceRef, at: tuple[float, float]) -> Dimension:
+        dimension = Dimension(new_id(), first, second, at)
+        self.dimensions[dimension.id] = dimension
+        return dimension
 
     # ================================================================== duplicate
     def duplicate(self, ids: Iterable[str]) -> list[str]:

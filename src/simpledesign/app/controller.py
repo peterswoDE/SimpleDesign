@@ -25,6 +25,7 @@ from simpledesign.core.io import sdz
 from simpledesign.core.materials.edgeband import BandEdge, EdgeBand
 from simpledesign.core.materials.library import LibraryError, MaterialLibrary
 from simpledesign.core.model import arrange, backpanel, fit, front, split, transform, variants
+from simpledesign.core.model.dimension import FaceRef
 from simpledesign.core.model.document import Document, ref_key
 from simpledesign.core.model.evaluate import Evaluation, Evaluator
 from simpledesign.core.model.fitting import FittingKind
@@ -334,6 +335,23 @@ class Controller(QObject):
                 del d.fittings[fitting_id]
 
         self.execute(self.tr("Beschlag löschen"), change)
+
+    # ------------------------------------------------------------------ dimensions
+    def add_dimension(self, first: FaceRef, second: FaceRef, at: tuple[float, float]) -> str:
+        return self.execute(
+            self.tr("Bemaßung anlegen"), lambda d: d.add_dimension(first, second, at).id
+        )
+
+    def delete_dimensions(self, dimension_ids: Iterable[str]) -> None:
+        ids = [i for i in dimension_ids if i in self.doc.dimensions]
+        if not ids:
+            return
+
+        def change(d: Document) -> None:
+            for dimension_id in ids:
+                del d.dimensions[dimension_id]
+
+        self.execute(self.tr("Bemaßung löschen"), change)
 
     # ------------------------------------------------------------------ variants
     def add_variant(self, name: str) -> bool:

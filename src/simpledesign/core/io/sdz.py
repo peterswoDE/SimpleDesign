@@ -23,6 +23,7 @@ from simpledesign.core.materials.library import BUILTIN_MATERIALS
 from simpledesign.core.materials.material import material_from_dict, material_to_dict
 from simpledesign.core.model import fitting as fittings
 from simpledesign.core.model import variants
+from simpledesign.core.model.dimension import Dimension, FaceRef
 from simpledesign.core.model.document import Document
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.joint import Joint, JointKind, default_params
@@ -42,7 +43,7 @@ from simpledesign.core.model.settings import CutSettings
 from simpledesign.core.sketch.model import from_dict as sketch_from_dict
 from simpledesign.core.sketch.model import to_dict as sketch_to_dict
 
-FORMAT_VERSION = 6
+FORMAT_VERSION = 7
 FILE_SUFFIX = ".sdz"
 
 type Json = dict[str, Any]
@@ -87,13 +88,31 @@ def _migrate_5_to_6(data: Json) -> Json:
     return data
 
 
+def _migrate_6_to_7(data: Json) -> Json:
+    """Dimensions kept in the model."""
+    data.setdefault("dimensions", [])
+    return data
+
+
 MIGRATIONS: dict[int, Callable[[Json], Json]] = {
     1: _migrate_1_to_2,
     2: _migrate_2_to_3,
     3: _migrate_3_to_4,
     4: _migrate_4_to_5,
     5: _migrate_5_to_6,
+    6: _migrate_6_to_7,
 }
+
+
+def _face_ref_to_dict(ref: FaceRef) -> Json:
+    return {"board_id": ref.board_id, "axis": ref.axis, "high": ref.high, "copy": ref.copy}
+
+
+def _face_ref(data: Json) -> FaceRef:
+    axis = int(data["axis"])
+    if axis not in (0, 1, 2):
+        raise ValueError(f"face axis {axis}")
+    return FaceRef(str(data["board_id"]), axis, bool(data["high"]), int(data["copy"]))
 
 
 class FileFormatError(Exception):
@@ -164,6 +183,15 @@ def to_dict(doc: Document) -> Json:
                 "params": dict(f.params),
             }
             for f in doc.fittings.values()
+        ],
+        "dimensions": [
+            {
+                "id": d.id,
+                "first": _face_ref_to_dict(d.first),
+                "second": _face_ref_to_dict(d.second),
+                "at": list(d.at),
+            }
+            for d in doc.dimensions.values()
         ],
         "variants": [
             {"name": name, "values": values} for name, values in variants.synced(doc).items()
@@ -252,6 +280,11 @@ def from_dict(data: Json) -> Document:
                 1 if int(f["side"]) >= 0 else -1,
                 values,
             )
+        for d in data["dimensions"]:
+            u, v = (float(c) for c in d["at"])
+            doc.dimensions[d["id"]] = Dimension(
+                str(d["id"]), _face_ref(d["first"]), _face_ref(d["second"]), (u, v)
+            )
         for v in data["variants"]:
             doc.variants[str(v["name"])] = {
                 str(k): str(e) for k, e in v["values"].items() if k in doc.parameters
@@ -286,6 +319,9 @@ def _check_references(doc: Document) -> None:
     for f in doc.fittings.values():
         if any(b not in doc.boards for b in f.board_ids()):
             raise FileFormatError(f"fitting {f.id} refers to an unknown board")
+    for d in doc.dimensions.values():
+        if not d.board_ids() <= doc.boards.keys():
+            raise FileFormatError(f"dimension {d.id} refers to an unknown board")
 
 
 def migrate(data: Json) -> Json:

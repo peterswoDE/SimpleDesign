@@ -50,6 +50,8 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
         (window.action_array, "array", window.tr("Reihe")),
         (window.action_measure, "measure", window.tr("Messen")),
         (window.action_measure_points, "measure_points", window.tr("Punkte")),
+        (window.action_dimension, "dimension", window.tr("Bemaßen")),
+        (window.action_show_dimensions, "dimensions_shown", window.tr("Maße")),
         (window.action_collisions, "collisions", window.tr("Kollisionen")),
         (window.action_simulation, "simulation", window.tr("Simulation")),
         (window.action_hardware, "hardware", window.tr("Beschläge")),
@@ -142,7 +144,7 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
             check,
             "measure",
             window.tr("Messen"),
-            [window.action_measure, window.action_measure_points],
+            [window.action_measure, window.action_measure_points, window.action_dimension],
         ),
         (
             check,
@@ -165,6 +167,7 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
                 window.action_xray,
                 window.action_explode,
                 window.action_section,
+                window.action_show_dimensions,
             ],
         ),
         (

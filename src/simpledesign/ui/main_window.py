@@ -57,6 +57,7 @@ from simpledesign.ui.sketch_editor import NewPartEditor, new_sketch_part
 from simpledesign.ui.templates_dialog import InsertTemplateDialog
 from simpledesign.ui.tool_panel import ToolPanel
 from simpledesign.ui.tools import (
+    DimensionTool,
     ExtendTool,
     FaceMeasureTool,
     FrontTool,
@@ -522,6 +523,20 @@ class MainWindow(QMainWindow):
             self.tr("Abstand zwischen zwei parallelen Flächen messen"),
             lambda: FaceMeasureTool(self.scene),
         )
+        self.action_dimension = self._tool_action(
+            self.tr("&Bemaßen"),
+            "Shift+D",
+            self.tr(
+                "Zwei parallele Flächen klicken: der Abstand bleibt als Bemaßung im Modell "
+                "und folgt den Teilen (Maß anklicken, Entf: löschen)"
+            ),
+            lambda: DimensionTool(self.scene),
+        )
+        self.action_show_dimensions = QAction(self.tr("Bemaßungen &zeigen"), self)
+        self.action_show_dimensions.setCheckable(True)
+        self.action_show_dimensions.setChecked(True)
+        self.action_show_dimensions.setToolTip(self.tr("Die Bemaßungen im 3D-Modell zeigen"))
+        self.action_show_dimensions.toggled.connect(self._show_dimensions)
         self.action_measure_points = self._tool_action(
             self.tr("&Punkte messen"),
             "Shift+M",
@@ -691,6 +706,10 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         self.viewport.setFocus()
         return group
+
+    def _show_dimensions(self, on: bool) -> None:
+        self.scene.dimensions.visible = on
+        self.scene.rebuild()
 
     def _tool_action(self, text: str, shortcut: str, tip: str, make: Callable[[], Tool]) -> QAction:
         action = QAction(text, self)

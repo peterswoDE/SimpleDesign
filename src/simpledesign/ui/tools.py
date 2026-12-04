@@ -28,6 +28,7 @@ from vtkmodules.vtkRenderingCore import vtkActor, vtkPolyDataMapper
 from simpledesign.app.snapping import Vec3
 from simpledesign.core.materials.library import builtin_material
 from simpledesign.core.model import fit, front, transform
+from simpledesign.core.model.dimension import FaceRef, fractions
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.machining import fitting_holes
 from simpledesign.core.model.part import Axis
@@ -985,6 +986,31 @@ def pick_face(scene: Scene, x: int, y: int) -> PickedFace | None:
     return PickedFace(board_id, axis, sign, point[axis], point, None)
 
 
+def face_ref(scene: Scene, face: PickedFace) -> FaceRef | None:
+    """The face as the model refers to it (None: a rotated part or no box face)."""
+    state = scene.controller.evaluation.boards.get(face.board_id)
+    if state is None or state.rotated or face.rect is None:
+        return None
+    size = state.size
+    for copy, lo in enumerate(state.instance_origins()):
+        if all(
+            lo[k] - FACE_TOLERANCE <= face.point[k] <= lo[k] + size[k] + FACE_TOLERANCE
+            for k in range(3)
+        ):
+            return FaceRef(face.board_id, face.axis, face.sign > 0, copy)
+    return None
+
+
+def keep_dimension(scene: Scene, first: PickedFace, second: PickedFace) -> str | None:
+    """Keep the distance of two parallel faces as a dimension in the model."""
+    a, b = face_ref(scene, first), face_ref(scene, second)
+    if a is None or b is None or a.axis != b.axis:
+        scene.status_message.emit(_tr("Diese Flächen lassen sich nicht bemaßen"))
+        return None
+    at = fractions(second.point, b, scene.controller.evaluation)
+    return scene.controller.add_dimension(a, b, at)
+
+
 def distance_shift(reference: PickedFace, target: PickedFace, distance: float) -> float:
     """How far the target's part moves along the axis so that its face is
     ``distance`` from the reference face (on the side where it is now; faces
@@ -1012,6 +1038,7 @@ class FaceMeasureTool(Tool):
         super().__init__(scene)
         self.first: PickedFace | None = None
         self.result: float | None = None
+        self.last: tuple[PickedFace, PickedFace] | None = None  # Enter keeps it
         self.hover_face = _face_actor()
         self.first_face = _face_actor()
         self.line = vtkActor()
@@ -1067,6 +1094,7 @@ class FaceMeasureTool(Tool):
 
     def reset(self) -> None:
         self.first = None
+        self.last = None
         self.first_face.VisibilityOff()
         self.line.VisibilityOff()
         self.scene.status_message.emit(self.start_hint())
@@ -1109,6 +1137,7 @@ class FaceMeasureTool(Tool):
 
     def complete(self, first: PickedFace, second: PickedFace) -> None:
         self.result = abs(second.value - first.value)
+        self.last = (first, second)
         self.report(self.result, final=True)
         self.first = None
         self.first_face.VisibilityOff()
@@ -1116,14 +1145,51 @@ class FaceMeasureTool(Tool):
     def report(self, distance: float, final: bool) -> None:
         text = _tr("Abstand der Flächen {0} mm").format(number(distance))
         if final:
-            text += _tr("   — nächste Fläche: neue Messung, Esc: beenden")
+            text += _tr("   — Enter: als Bemaßung behalten, nächste Fläche: neu, Esc: beenden")
         self.scene.status_message.emit(text)
+
+    def wants_key(self, key: int, text: str) -> bool:
+        return self.last is not None and key in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+
+    def type_key(self, key: int, text: str) -> bool:
+        if not self.wants_key(key, text) or self.last is None:
+            return False
+        first, second = self.last
+        self.last = None
+        if keep_dimension(self.scene, first, second) is not None:
+            self.line.VisibilityOff()
+            self.scene.status_message.emit(_tr("Bemaßung behalten   — nächste Fläche: neu"))
+        return True
 
     def cancel(self) -> None:
         if self.first is not None:
             self.reset()
         else:
             self.scene.end_tool()
+
+
+class DimensionTool(FaceMeasureTool):
+    """Click two parallel faces: their distance stays in the model as a
+    dimension that follows the parts."""
+
+    def title(self) -> str:
+        return _tr("Bemaßen")
+
+    def start_hint(self) -> str:
+        return _tr("Bemaßen: erste Fläche klicken (Bezug)   (Esc: beenden)")
+
+    def complete(self, first: PickedFace, second: PickedFace) -> None:
+        self.result = abs(second.value - first.value)
+        self.first = None
+        self.last = None
+        self.first_face.VisibilityOff()
+        self.line.VisibilityOff()
+        if keep_dimension(self.scene, first, second) is not None:
+            self.scene.status_message.emit(
+                _tr("Bemaßung {0} mm angelegt   — nächste Fläche: weitere, Esc: beenden").format(
+                    number(self.result)
+                )
+            )
 
 
 class SetDistanceTool(FaceMeasureTool):
