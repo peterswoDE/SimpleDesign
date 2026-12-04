@@ -1,6 +1,6 @@
 [project]
 name = "simpledesign"
-version = "0.1.0"
+version = "0.2.0"
 description = "Einfaches parametrisches CAD-Tool für Holzmöbel"
 authors = [
     { name = "Wolfram Petersen", email = "wolfram.petersen@outlook.com" }

@@ -46,17 +46,17 @@ Aus den Best Practices der Tools oben abgeleitet:
 6. **Kurze Beschriftung, ausführlicher Tooltip** – Knopf: „Abstand“; Tooltip: „Abstand setzen (E)“ und was es tut.
 7. **Gleiche Gesten wie die Vorbilder** – Fensterrichtung, Doppelklick, Esc, Strg+A, Strg+K verhalten sich wie gewohnt.
 
-## 4. Weitere Vorschläge (nicht umgesetzt)
+## 4. Weitere Vorschläge (inzwischen umgesetzt)
 
-| Vorschlag | Nutzen | Aufwand |
-|---|---|---|
-| `main_window.py` aufteilen: Aktionen, Menüs und Leiste in eigene Module, Leiste aus einer Tabelle erzeugen | übersichtlicher, leichter erweiterbar | mittel |
-| Achsensperre beim Ziehen (Pfeiltasten wie SketchUp) und Einrast-Hinweise am Cursor („an Kante“, „Mitte“) | genaueres Platzieren ohne Zahleneingabe | mittel |
-| Klickbarer Ansichtswürfel statt Achsenkreuz | schnellere Standardansichten mit der Maus | mittel |
-| Marking Menu (radiales Rechtsklickmenü wie Fusion) | häufige Befehle mit einer Geste | mittel |
-| Auswahlfilter (nur Bretter / nur Gruppen) | gezieltes Auswählen in vollen Modellen | klein |
-| Befehlssuche zeigt, auf welchem Tab der Befehl liegt, und springt dorthin | lernt die Leiste nebenbei | klein |
-| Dauerhafte Maße im Modell (Bemaßung als Objekt) | Kontrolle ohne Messwerkzeug | groß |
+| Vorschlag | Umsetzung |
+|---|---|
+| `main_window.py` aufteilen | Ansichtsmodi (`view_modes.py`), Menüs und Marking Menu (`window_menus.py`) und die Befehlsleiste aus einer Tabelle (`command_bar.py`) sind eigene Module |
+| Achsensperre und Einrast-Hinweise | Pfeiltasten sperren beim Verschieben eine Achse (→ X, ← Y, ↑ Z, wie SketchUp), eine Linie in Achsfarbe zeigt sie; beim Einrasten zeigt eine farbige Ebene die Fläche, der Cursor „X bündig an …“ (`guides.py`) |
+| Klickbarer Ansichtswürfel | Würfel unten links, beschriftet, dreht mit; Klick auf Fläche, Kante oder Ecke dreht die Kamera weich dorthin (`view_cube.py`) |
+| Marking Menu | Rechtsklick öffnet acht Befehle im Kreis (mit Auswahl: Wiederholen, Duplizieren, Abstand, Isolieren, Löschen …; ohne: Brett, Messen, Alles zeigen …), Ziffernblock wählt, „Weitere …“ öffnet das volle Menü; abschaltbar (`marking_menu.py`) |
+| Auswahlfilter | Modell › Auswahl: Teile oder ganze Möbel; Hover, Klick, Rechteck und Ziehen folgen dem Filter |
+| Befehlssuche zeigt den Ort | jeder Treffer nennt Tab › Gruppe; nach dem Ausführen springt die Leiste dorthin und lässt den Knopf kurz aufleuchten |
+| Dauerhafte Bemaßungen | Werkzeug Bemaßen (Umschalt+D) oder Enter nach dem Messen; die Bemaßung bezieht sich auf Flächen, folgt Parametern und Teilen, wird gespeichert (Dateiformat 7), Klick wählt, Entf löscht (`core/model/dimension.py`, `dimension_view.py`) |
 
 ## Quellen
 
