@@ -187,6 +187,10 @@ class Scene(QObject):
         self._drag: _Drag | None = None
         self._hover_axis: Axis | None = None
         self._hover_board: str | None = None  # pre-selection highlight
+        self._hover_parts: list[str] = []  # the parts highlighted with it
+        # Selection filter: a click picks the whole piece of furniture (outermost
+        # group) instead of the part, like Fusion's component priority.
+        self.select_groups = False
         self._gizmo_hint = False  # the status bar explains a gizmo part
         # time, position, part and the selection before the first click
         self._last_click: tuple[float, int, int, str | None, tuple[str, ...]] | None = None
@@ -246,6 +250,23 @@ class Scene(QObject):
                 edge_mapper.AddClippingPlane(self._clip)
             self._meshes[key] = (face_mapper, edge_mapper)
         return self._meshes[key]
+
+    def selection_target(self, board_id: str) -> str:
+        """What a click on ``board_id`` selects: the part, or with the group
+        filter its outermost group (a loose part stays a part)."""
+        if not self.select_groups:
+            return board_id
+        chain = self.controller.doc.scope_chain(self.controller.doc.boards[board_id].group_id)
+        groups = [g for g in chain if g is not None]
+        return groups[-1] if groups else board_id
+
+    def boards_of(self, obj_id: str) -> list[str]:
+        """The parts of a part (itself) or of a group (also in its subgroups)."""
+        doc = self.controller.doc
+        if obj_id in doc.boards:
+            return [obj_id]
+        groups = {obj_id, *doc.subgroups(obj_id)} if obj_id in doc.groups else set()
+        return [b.id for b in doc.boards.values() if b.group_id in groups]
 
     def selected_boards(self) -> set[str]:
         """Selected boards, including everything inside selected groups."""
@@ -527,9 +548,11 @@ class Scene(QObject):
                 self.renderer.RemoveActor(edge)
             del self._pool[used:]
         if self._hover_board in self._board_actors:
-            self._style_part(self._hover_board, hovered=True)
+            self._hover_parts = self.boards_of(self.selection_target(self._hover_board))
+            for part in self._hover_parts:
+                self._style_part(part, hovered=True)
         else:
-            self._hover_board = None
+            self._hover_board, self._hover_parts = None, []
         self._update_hardware()
         self._update_collisions(set() if self.exploded else set(self._board_actors))
         if self._section is not None:
@@ -1191,7 +1214,7 @@ class Scene(QObject):
             return None  # exploded parts are only shown apart: no moving
         if board_id not in self._selected_boards:
             selection = list(self.controller.selection) if ctrl else []
-            self.controller.set_selection([*selection, board_id])
+            self.controller.set_selection([*selection, self.selection_target(board_id)])
         drag = self._new_drag(list(self.controller.selection), point)
         direction = self.renderer.GetActiveCamera().GetDirectionOfProjection()
         if abs(direction[2]) >= FLOOR_DRAG_MIN_Z:
@@ -1351,16 +1374,17 @@ class Scene(QObject):
             return
         if self._double_click(x, y, board_id) and not ctrl:
             return
+        target = self.selection_target(board_id) if board_id is not None else None
         selection = list(self.controller.selection)
         if ctrl:
-            if board_id is not None:
-                if board_id in selection:
-                    selection.remove(board_id)
+            if target is not None:
+                if target in selection:
+                    selection.remove(target)
                 else:
-                    selection.append(board_id)
+                    selection.append(target)
             self.controller.set_selection(selection)
         else:
-            self.controller.set_selection([board_id] if board_id else [])
+            self.controller.set_selection([target] if target else [])
 
     def _follows_click(self, x: int, y: int, last: tuple[float, int, int] | None = None) -> bool:
         """The second click of a double click (in time and place)."""
@@ -1392,6 +1416,10 @@ class Scene(QObject):
         group = doc.boards[board_id].group_id
         if group is None:
             return False  # a loose board: a double click is two clicks
+        if self.select_groups:  # the filter picks furniture: double click drills down
+            self.controller.set_selection([board_id])
+            self.status_message.emit(self.tr("Teil „{0}“ ausgewählt").format(doc.name_of(board_id)))
+            return True
         # one level up per double click: board -> its group -> the group above …
         # up to the outermost group (the whole piece of furniture)
         while group in selection:
@@ -1560,12 +1588,16 @@ class Scene(QObject):
         will select (like every CAD tool does)."""
         if board_id == self._hover_board:
             return
-        old, self._hover_board = self._hover_board, board_id
-        if old is not None:
-            self._style_part(old, hovered=False)
-        if board_id is not None:
-            self._style_part(board_id, hovered=True)
-            name = self.controller.doc.name_of(board_id)
+        self._hover_board = board_id
+        for part in self._hover_parts:
+            if part in self._board_actors:
+                self._style_part(part, hovered=False)
+        target = self.selection_target(board_id) if board_id is not None else None
+        self._hover_parts = self.boards_of(target) if target is not None else []
+        for part in self._hover_parts:
+            self._style_part(part, hovered=True)
+        if target is not None:
+            name = self.controller.doc.name_of(target)
             if not self._gizmo_hint:
                 self.status_message.emit(name)
         elif not self._gizmo_hint:
@@ -1654,9 +1686,26 @@ class Scene(QObject):
         rect = selection_box.normalized(start[0], start[1], end[0], end[1])
         crossing = selection_box.is_crossing(start[0], end[0])
         found = selection_box.picked(self.screen_rects(), rect, crossing)
+        if self.select_groups:
+            found = self._whole_furniture(found, crossing)
         selection = [*self.controller.selection, *found] if ctrl else found
         self.controller.set_selection(selection)
         self.viewport.render()
+
+    def _whole_furniture(self, boards: list[str], crossing: bool) -> list[str]:
+        """Parts caught by the rectangle, as pieces of furniture: crossing takes
+        every one touched, the window only those lying inside completely."""
+        caught = set(boards)
+        shown = self._board_actors.keys()
+        result: list[str] = []
+        for board in boards:
+            target = self.selection_target(board)
+            if target in result:
+                continue
+            parts = [b for b in self.boards_of(target) if b in shown]
+            if crossing or all(b in caught for b in parts):
+                result.append(target)
+        return result
 
     def screen_rects(self) -> dict[str, list[selection_box.ScreenRect]]:
         """Screen rectangle of every shown part copy (projected bounding box)."""

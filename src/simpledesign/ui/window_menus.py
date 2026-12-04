@@ -33,6 +33,7 @@ def create_menus(window: MainWindow) -> None:
     edit_menu.addActions([window.action_undo, window.action_redo, window.action_repeat])
     edit_menu.addSeparator()
     edit_menu.addActions([window.action_select_all, window.action_select_none])
+    edit_menu.addActions(window.selection_filter.actions())
     edit_menu.addSeparator()
     tree = window.tree_panel
     edit_menu.addActions(

@@ -75,12 +75,12 @@ def test_shows_and_opens_the_place_on_the_command_bar(window: MainWindow, qtbot:
     QTest.keyClicks(palette.field, "fachboden")
     command = palette.current()
     assert command is not None and command.action is window.action_insert_shelf
-    assert command.bar == "Modell \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} Einpassen"
-    assert (
-        palette.results.currentItem().text(1)
-        == "Modell \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} Einpassen"
-    )  # type: ignore[union-attr]
-    assert not palette.results.currentItem().icon(0).isNull()  # type: ignore[union-attr]
+    place = "Modell \N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK} Einpassen"
+    assert command.bar == place
+    item = palette.results.currentItem()
+    assert item is not None
+    assert item.text(1) == place
+    assert not item.icon(0).isNull()
     QTest.keyClick(palette.field, Qt.Key.Key_Return)
     assert window.ribbon.tabs.currentIndex() == 0  # the tab with the command
     button = window.toolbars["fit"].widgetForAction(window.action_insert_shelf)

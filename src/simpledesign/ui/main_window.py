@@ -362,6 +362,24 @@ class MainWindow(QMainWindow):
         self.action_select_none = QAction(self.tr("Auswahl auf&heben"), self)
         self.action_select_none.setToolTip(self.tr("Nichts auswählen (Esc in der 3D-Ansicht)"))
         self.action_select_none.triggered.connect(lambda: self.controller.set_selection([]))
+        # selection filter: what a click in the 3D view picks
+        self.selection_filter = QActionGroup(self)
+        self.action_select_parts = QAction(self.tr("&Teile auswählen"), self)
+        self.action_select_parts.setToolTip(
+            self.tr("Ein Klick wählt das einzelne Teil; Doppelklick: seine Gruppe")
+        )
+        self.action_select_groups = QAction(self.tr("&Möbel auswählen"), self)
+        self.action_select_groups.setToolTip(
+            self.tr(
+                "Ein Klick wählt das ganze Möbel (äußerste Gruppe), auch beim Rechteck; "
+                "Doppelklick: das einzelne Teil"
+            )
+        )
+        for action in (self.action_select_parts, self.action_select_groups):
+            action.setCheckable(True)
+            self.selection_filter.addAction(action)
+        self.action_select_parts.setChecked(True)
+        self.action_select_groups.toggled.connect(self._set_select_groups)
 
         self.action_add_board = QAction(self.tr("Brett"), self)
         self.action_add_board.setToolTip(self.tr("Neues Brett"))
@@ -773,6 +791,16 @@ class MainWindow(QMainWindow):
         dialog.accepted.connect(accepted)
         dialog.open()
         return dialog
+
+    def _set_select_groups(self, on: bool) -> None:
+        self.scene.select_groups = on
+        self.scene.set_hover_board(None)
+        self.statusBar().showMessage(
+            self.tr("Ein Klick wählt jetzt ganze Möbel")
+            if on
+            else self.tr("Ein Klick wählt jetzt einzelne Teile"),
+            4000,
+        )
 
     def _set_snapping(self, enabled: bool) -> None:
         self.scene.snapping_enabled = enabled

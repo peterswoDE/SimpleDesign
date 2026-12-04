@@ -156,3 +156,47 @@ def test_double_click_selects_the_group(window: MainWindow) -> None:
         scene.release(2, 2, False)
     assert fitted == [True]
     assert QApplication.doubleClickInterval() > 0
+
+
+def test_furniture_filter_selects_whole_pieces(window: MainWindow) -> None:
+    controller = window.controller
+    group = controller.insert_template(builtin.regal())
+    controller.set_selection([])
+    window.action_add_board.trigger()
+    loose = controller.selection[0]
+    controller.set_selection([])
+    window.viewport.show_view("front")
+    window.viewport.fit_view()
+    scene = window.scene
+    window.action_select_groups.trigger()
+    assert scene.select_groups
+    rects = scene.screen_rects()
+    board = next(b for b in rects if b != loose)
+    r = rects[board][0]
+    x, y = round((r[0] + r[2]) / 2), round((r[1] + r[3]) / 2)
+    if scene.board_at(x, y) != board:  # covered by another part of the same piece
+        board = scene.board_at(x, y)
+    assert board is not None and board != loose
+    # the whole piece lights up under the cursor, a click selects it
+    scene.hover(x, y)
+    assert set(scene._hover_parts) == set(scene.boards_of(group))
+    scene.press(x, y, False)
+    scene.release(x, y, False)
+    assert controller.selection == [group]
+    # a double click drills down to the part
+    scene.press(x, y, False)
+    scene.release(x, y, False)
+    assert controller.selection == [board]
+    # rectangle: window needs the whole piece inside, crossing takes it on touch
+    scene._last_click = None
+    scene.box_finish((r[0] - 2, r[1] - 2), (r[2] + 2, r[3] + 2), False)
+    assert group not in controller.selection
+    scene.box_finish((x + 4, y - 4), (x - 4, y + 4), False)  # a small one on the part
+    assert controller.selection == [group]
+    # back to parts
+    window.action_select_parts.trigger()
+    assert not scene.select_groups
+    scene._last_click = None
+    scene.press(x, y, False)
+    scene.release(x, y, False)
+    assert controller.selection == [board]

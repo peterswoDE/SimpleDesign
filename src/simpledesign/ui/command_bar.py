@@ -27,6 +27,8 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
         (window.action_undo, "undo", ""),
         (window.action_redo, "redo", ""),
         (window.action_command_search, "search", window.tr("Befehl suchen   Strg+K")),
+        (window.action_select_parts, "select_parts", window.tr("Teile")),
+        (window.action_select_groups, "select_groups", window.tr("Möbel")),
         (window.action_add_board, "board", ""),
         (window.action_add_sketch_part, "sketch", window.tr("Skizzenteil")),
         (window.action_insert_template, "template", window.tr("Vorlage")),
@@ -125,6 +127,12 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
                 window.action_arrange_menu,
                 window.action_joint_menu,
             ],
+        ),
+        (
+            model,
+            "select",
+            window.tr("Auswahl"),
+            [window.action_select_parts, window.action_select_groups],
         ),
         (
             check,

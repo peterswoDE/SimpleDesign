@@ -1,7 +1,7 @@
 """The toolbar icons: small line drawings in one style.
 
 Each icon is the body of a 24 × 24 SVG drawn in the text colour of
-the current palette; ``A`` stands for the accent colour (the thing the
+the current palette (``C`` where it fills); ``A`` stands for the accent colour (the thing the
 command is about), ``W`` for a warning red. So the icons fit light and dark
 themes alike.
 """
@@ -51,6 +51,11 @@ SHAPES: dict[str, str] = {
     "split": '<rect x="2.5" y="8" width="7.5" height="8" fill="A"/>'
     '<rect x="14" y="8" width="7.5" height="8" fill="A"/>'
     '<path d="M12 3v18" stroke-dasharray="2 2"/>',
+    # ----------------------------------------------------------- selection
+    "select_parts": '<path d="M2.5 9 11 5l7 3.5-8.5 4.5Z" fill="A"/>'
+    '<path d="M2.5 9v2.5l7 3.5 8.5-4.5V8.5"/><path d="M14 13l7 3-3 1.2-1.2 3Z" fill="C"/>',
+    "select_groups": '<rect x="3" y="3" width="11" height="15" fill="A"/>'
+    '<path d="M3 8h11M3 13h11"/><path d="M14 13l7 3-3 1.2-1.2 3Z" fill="C"/>',
     # -------------------------------------------------------------- modify
     "rotate": '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M18.5 2.5v4h-4"/>'
     '<rect x="9" y="9" width="6" height="6" fill="A"/>',
@@ -112,6 +117,7 @@ SHAPES: dict[str, str] = {
 
 def _svg(name: str, color: str, accent: str = ACCENT, warning: str = WARNING) -> bytes:
     body = SHAPES[name].replace('"A"', f'"{accent}"').replace('"W"', f'"{warning}"')
+    body = body.replace('"C"', f'"{color}"')
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
         f'stroke="{color}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'
