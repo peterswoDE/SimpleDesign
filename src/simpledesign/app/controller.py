@@ -13,6 +13,7 @@ change. A document of a few hundred parts is a few hundred kB - no problem.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import TypeVar, override
@@ -45,6 +46,8 @@ TEMPLATES_FOLDER = "templates"
 # Gap between furniture placed next to each other (inserting a template).
 PLACEMENT_GAP = 200.0
 _MERGE_COMMAND_ID = 1
+# Edits of one field closer together than this are one undo step.
+MERGE_SECONDS = 2.0
 
 
 class SnapshotCommand(QUndoCommand):
@@ -61,6 +64,7 @@ class SnapshotCommand(QUndoCommand):
         self.before = before
         self.after = after
         self.merge_key = merge_key
+        self.changed_at = time.monotonic()
         self._applied = True  # the change is already done when pushed
 
     def redo(self) -> None:
@@ -77,8 +81,15 @@ class SnapshotCommand(QUndoCommand):
 
     @override
     def mergeWith(self, other: QUndoCommand) -> bool:
-        if isinstance(other, SnapshotCommand) and other.merge_key == self.merge_key:
+        """Quick repeated edits of one field (spin box steps, typing) are one
+        undo step; the same field edited again later is a new one."""
+        if (
+            isinstance(other, SnapshotCommand)
+            and other.merge_key == self.merge_key
+            and other.changed_at - self.changed_at <= MERGE_SECONDS
+        ):
             self.after = other.after
+            self.changed_at = other.changed_at
             return True
         return False
 

@@ -145,3 +145,26 @@ def test_visibility(controller: Controller) -> None:
     assert not controller.doc.boards[a].visible
     controller.undo_stack.undo()
     assert controller.doc.boards[a].visible
+
+
+def test_quick_edits_of_one_field_are_one_undo_step(
+    controller: Controller, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spin box steps merge; the same field edited again later is its own step."""
+    import time
+    from dataclasses import replace
+
+    now = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    stack = controller.undo_stack
+    count = stack.count()
+    settings = controller.doc.cut_settings
+    controller.set_cut_settings(replace(settings, kerf=3.5))
+    now[0] += 0.5
+    controller.set_cut_settings(replace(settings, kerf=3.0))
+    assert stack.count() == count + 1
+    now[0] += 60
+    controller.set_cut_settings(replace(settings, kerf=5.0))
+    assert stack.count() == count + 2
+    stack.undo()
+    assert controller.doc.cut_settings.kerf == 3.0
