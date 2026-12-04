@@ -174,9 +174,9 @@ def test_furniture_filter_selects_whole_pieces(window: MainWindow) -> None:
     board = next(b for b in rects if b != loose)
     r = rects[board][0]
     x, y = round((r[0] + r[2]) / 2), round((r[1] + r[3]) / 2)
-    if scene.board_at(x, y) != board:  # covered by another part of the same piece
-        board = scene.board_at(x, y)
-    assert board is not None and board != loose
+    under = scene.board_at(x, y)  # maybe another part of the same piece covers it
+    assert under is not None and under != loose
+    board = under
     # the whole piece lights up under the cursor, a click selects it
     scene.hover(x, y)
     assert set(scene._hover_parts) == set(scene.boards_of(group))

@@ -10,6 +10,7 @@ from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from pytestqt.qtbot import QtBot
 
+from simpledesign.core.model.part import Axis
 from simpledesign.ui import typed_value
 from simpledesign.ui.main_window import MainWindow
 from simpledesign.ui.tools import SetDistanceTool
@@ -211,3 +212,64 @@ def test_tool_distance_takes_arithmetic(window: MainWindow) -> None:
         assert tool.wants_key(0, char)
         tool.typed = typed_value.add(tool.typed, char)
     assert typed_value.value(tool.typed) == pytest.approx(200)
+
+
+def _grab_part(window: MainWindow, board_id: str) -> tuple[int, int]:
+    """Press on the part itself (not on the move arrows) and start dragging it."""
+    scene = window.scene
+    window.controller.set_selection([])  # no arrows in the way
+    window.viewport.render()
+    rect = scene.screen_rects()[board_id][0]
+    x = round(rect[0] + 0.25 * (rect[2] - rect[0]))
+    y = round(rect[1] + 0.5 * (rect[3] - rect[1]))
+    assert scene.board_at(x, y) == board_id
+    assert scene.press(x, y, False) is True
+    scene.move(x + 25, y)  # past the click tolerance: the drag starts
+    return x, y
+
+
+def test_arrow_keys_lock_a_move_to_an_axis(window: MainWindow) -> None:
+    board_id = _board(window)
+    scene = window.scene
+    x, y = _grab_part(window, board_id)
+    assert scene._drag is not None and scene._drag.axis is None  # a free move
+    _key(window, Qt.Key.Key_Up)  # up: only Z (as in SketchUp)
+    drag = scene._drag
+    assert drag is not None and drag.axis == Axis.Z and drag.locked
+    assert scene.guides.lock_line.GetVisibility()
+    scene.move(x + 40, y - 60)
+    assert drag.delta[0] == drag.delta[1] == 0.0
+    assert scene.typeable()  # a locked move takes a typed distance
+    _type(window, "120")
+    state = window.controller.evaluation.boards[board_id]
+    assert (state.x, state.y, state.z) == pytest.approx((0, 0, 120))
+    assert not scene.guides.lock_line.GetVisibility()
+
+
+def test_the_same_arrow_again_frees_the_move(window: MainWindow) -> None:
+    board_id = _board(window)
+    scene = window.scene
+    _grab_part(window, board_id)
+    axes = []
+    for key in (Qt.Key.Key_Right, Qt.Key.Key_Left, Qt.Key.Key_Left):
+        _key(window, key)  # another arrow: another axis; the same again: free
+        assert scene._drag is not None
+        axes.append(scene._drag.axis)
+    assert axes == [Axis.X, Axis.Y, None]
+    assert not scene.guides.lock_line.GetVisibility()
+    scene.cancel()
+
+
+def test_a_snap_shows_the_face_it_snapped_to(window: MainWindow) -> None:
+    board_id = _board(window)
+    scene = window.scene
+    scene.snapping_enabled = True
+    x, y = _grab_part(window, board_id)
+    scene.move(x + 3, y + 1)  # hardly moved: flush with where it was (0)
+    drag = scene._drag
+    assert drag is not None and drag.snaps
+    shown = scene.guides.snap_planes()
+    assert all(shown[axis] for axis in drag.snaps)
+    assert "bündig" in scene.cursor_label.text
+    scene.release(x + 3, y + 1, False)
+    assert not any(scene.guides.snap_planes().values())

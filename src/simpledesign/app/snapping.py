@@ -19,6 +19,11 @@ type Vec3 = tuple[float, float, float]
 class SnapTarget:
     value: float  # new start coordinate of the dragged board along the axis
     formula: str
+    face: float | None = None  # the plane the board then touches (None: at ``value``)
+
+    @property
+    def plane(self) -> float:
+        return self.value if self.face is None else self.face
 
 
 def _dot(a: Vec3, b: Vec3) -> float:
@@ -53,7 +58,7 @@ def snap_targets(
     own_size = f"{me.name}.{dim}"
     start_prop, end_prop = axis.value, f"{axis.value}2"
 
-    targets = [SnapTarget(0.0, "0"), SnapTarget(-extent, f"-{own_size}")]
+    targets = [SnapTarget(0.0, "0"), SnapTarget(-extent, f"-{own_size}", 0.0)]
     for other in doc.boards.values():
         if other.id == board_id or not doc.is_visible(other):
             continue
@@ -67,7 +72,7 @@ def snap_targets(
             for face, prop in ((start, start_prop), (end, end_prop)):
                 face_formula = f"{other.name}.{prop}{suffix}"
                 targets.append(SnapTarget(face, face_formula))  # my start on the face
-                targets.append(SnapTarget(face - extent, f"{face_formula} - {own_size}"))
+                targets.append(SnapTarget(face - extent, f"{face_formula} - {own_size}", face))
     return targets
 
 

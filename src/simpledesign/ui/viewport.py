@@ -357,6 +357,10 @@ class Viewport(QtInteractor):
                 self.interaction_style.cancel()
             event.accept()
             return
+        lock_axis = getattr(handler, "lock_axis", None)
+        if callable(lock_axis) and lock_axis(event.key()):
+            event.accept()
+            return
         if handler is not None and handler.type_key(event.key(), event.text()):
             event.accept()
             return

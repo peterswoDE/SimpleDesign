@@ -52,7 +52,7 @@ from simpledesign.core.model import fit, transform
 from simpledesign.core.model.machining import HardwareSolid, PartShape, hardware_solids
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import add_offset
-from simpledesign.ui import hud, selection_box, typed_value
+from simpledesign.ui import guides, hud, selection_box, typed_value
 from simpledesign.ui.texts import number
 from simpledesign.ui.tools import Tool
 from simpledesign.ui.viewport import Viewport, world_per_pixel
@@ -81,6 +81,12 @@ HATCH_SPACING = 8.0  # mm between hatch lines on cut faces
 HATCH_TEXELS = 32
 UNIT = {Axis.X: (1.0, 0.0, 0.0), Axis.Y: (0.0, 1.0, 0.0), Axis.Z: (0.0, 0.0, 1.0)}
 AXES = (Axis.X, Axis.Y, Axis.Z)
+# Arrow keys lock a move to an axis (SketchUp: right = red, left = green, up = blue).
+LOCK_KEYS = {
+    Qt.Key.Key_Right.value: Axis.X,
+    Qt.Key.Key_Left.value: Axis.Y,
+    Qt.Key.Key_Up.value: Axis.Z,
+}
 # Looking down at least this steeply (|view direction · Z|) drags parts on the floor plane.
 FLOOR_DRAG_MIN_Z = 0.35
 
@@ -147,6 +153,7 @@ class _Drag:
     side: int = 0  # resize: +1 end face, -1 start face
     faces: list[float] = field(default_factory=list)  # resize: faces to snap to
     snapped: bool = False
+    locked: bool = False  # move: the axis was locked with an arrow key
     # rotate: cursor angle last time, accumulated turn, 0 = measured in the
     # ring plane, ±1 = on screen (sign towards the viewer)
     last_angle: float = 0.0
@@ -218,6 +225,8 @@ class Scene(QObject):
         self._top = hud.top_layer(self.renderer)  # 2D: rectangle, cursor label
         self._rubber = selection_box.RubberBand(self._top)
         self.cursor_label = hud.CursorLabel(self._top)
+        self.guides = guides.Guides(self.renderer, AXIS_COLORS)  # axis lock, snap planes
+        self._last_xy = (0, 0)  # the cursor during a drag (for keys)
         # the last arrow / handle / ring drag and the undo index after it: a
         # value typed afterwards corrects it (as in SketchUp)
         self._correction: tuple[_Drag, int] | None = None
@@ -1224,6 +1233,7 @@ class Scene(QObject):
         return drag
 
     def move(self, x: int, y: int) -> bool:
+        self._last_xy = (x, y)
         drag = self._drag
         if drag is not None and self._typed:
             return True  # a typed value wins over the mouse
@@ -1273,8 +1283,46 @@ class Scene(QObject):
                     drag.snaps[axis] = snap
                     delta[i] = snap.value - start[i]
         drag.delta = delta
+        self._show_snap_planes(drag)
         self._status(drag, axes)
         self._preview(drag)
+        return True
+
+    def _show_snap_planes(self, drag: _Drag) -> None:
+        planes = {axis: snap.plane for axis, snap in drag.snaps.items()}
+        bounds = self.bounds(set(self.controller.doc.boards)) if planes else None
+        self.guides.show_snaps(planes, bounds)
+
+    def lock_axis(self, key: int) -> bool:
+        """Arrow keys while moving a part, as in SketchUp: right locks X, left Y,
+        up Z; the same key again or down frees the move. A locked move takes a
+        typed distance."""
+        drag = self._drag
+        if drag is None or drag.kind != "move":
+            return False
+        key = int(key)
+        if key not in LOCK_KEYS and key != Qt.Key.Key_Down.value:
+            return False
+        axis = LOCK_KEYS.get(key)
+        if axis is not None and drag.locked and drag.axis == axis:
+            axis = None
+        x, y = self._last_xy
+        if axis is None:
+            drag.axis, drag.locked = None, False
+        else:
+            i = axis.position
+            kept = drag.delta[i]
+            drag.axis, drag.locked = axis, True
+            drag.delta = [0.0, 0.0, 0.0]
+            drag.delta[i] = kept
+            drag.t0 = self._axis_t(drag.anchor, axis, x, y) - kept
+        box = self.bounds(set(self.controller.doc.boards))
+        size = max(box[1][j] - box[0][j] for j in range(3)) if box else 1000.0
+        self.guides.show_lock(axis, drag.anchor, 2 * size + 1000.0)
+        if self._typed:
+            self._apply_typed()
+        else:
+            self.move(x, y)
         return True
 
     def _move_resize(self, drag: _Drag, x: int, y: int, shift: bool) -> None:
@@ -1341,12 +1389,15 @@ class Scene(QObject):
             snap = drag.snaps.get(axis)
             name = axis.value.upper()
             if snap is not None:
-                parts.append(self.tr("{0} an {1}").format(name, snap.formula))
+                parts.append(self.tr("{0} bündig an {1}").format(name, snap.formula))
             else:
                 parts.append(f"{name} {number(drag.delta[axis.position])} mm")
+        if drag.locked and drag.axis is not None:
+            parts.append(self.tr("nur {0}").format(drag.axis.value.upper()))
         self.status_message.emit(
             self.tr(
-                "Verschieben: {0}   (Umschalt: ohne Einrasten, Wert tippen, Esc: abbrechen)"
+                "Verschieben: {0}   (Pfeiltasten: Achse sperren, Umschalt: ohne Einrasten, "
+                "Wert tippen, Esc: abbrechen)"
             ).format(", ".join(parts))
         )
         self._show_label(", ".join(parts))
@@ -1437,6 +1488,7 @@ class Scene(QObject):
         self._press = None
         self._press_board = self._press_point = None
         self._typed = ""
+        self.guides.hide()
         if drag is None:
             return
         self._color_arrows(None)
@@ -1560,6 +1612,7 @@ class Scene(QObject):
                 self._set_rotate(drag, value)
             else:
                 drag.snaps = {}
+                self.guides.show_snaps({}, None)
                 drag.delta = [0.0, 0.0, 0.0]
                 drag.delta[i] = value
                 self._preview(drag)
@@ -1747,6 +1800,7 @@ class Scene(QObject):
         drag, self._drag = self._drag, None
         self._press = None
         self._press_board = self._press_point = None
+        self.guides.hide()
         typed, self._typed = self._typed, ""
         self._hide_label()
         if typed and drag is None:
