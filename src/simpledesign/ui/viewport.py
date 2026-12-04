@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import pyvista as pv
-from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtCore import QEasingCurve, QEvent, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent, QKeyEvent
 from PySide6.QtWidgets import QWidget
 from pyvistaqt import QtInteractor
@@ -14,10 +15,12 @@ from vtkmodules.vtkCommonCore import vtkCommand
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleUser
 from vtkmodules.vtkRenderingCore import vtkPropPicker, vtkRenderer
 
-from simpledesign.ui.camera import STANDARD_VIEWS, Vec3, scale_about, turntable
+from simpledesign.ui.camera import STANDARD_VIEWS, StandardView, Vec3, scale_about, turntable
 from simpledesign.ui.library_panel import MIME_TYPE
+from simpledesign.ui.view_cube import ViewCube, describe
 
 WHEEL_ZOOM_FACTOR = 1.15
+TURN_MS = 300  # the camera turning to a view picked on the view cube
 
 GRID_SIZE_MM = 4000.0
 GRID_STEP_MM = 100.0
@@ -28,6 +31,40 @@ EMPTY_SCENE_BOUNDS = (0.0, 1000.0, 0.0, 500.0, 0.0, 1000.0)
 
 ORBIT_DEGREES_PER_PX = 0.4
 DRAG_TOLERANCE_PX = 3
+
+
+def slerp(a: Vec3, b: Vec3, t: float) -> Vec3:
+    """Unit vector ``t`` of the way from ``a`` to ``b`` along the great circle."""
+    dot = max(-1.0, min(1.0, sum(a[i] * b[i] for i in range(3))))
+    angle = math.acos(dot)
+    if angle < 1e-6:
+        return b
+    if math.pi - angle < 1e-6:  # opposite: turn about any perpendicular axis
+        helper = (0.0, 0.0, 1.0) if abs(a[2]) < 0.9 else (1.0, 0.0, 0.0)
+        side = _normalized(_cross(a, helper))
+        half = t * math.pi
+        return tuple(a[i] * math.cos(half) + side[i] * math.sin(half) for i in range(3))  # type: ignore[return-value]
+    sa = math.sin(angle)
+    wa, wb = math.sin((1 - t) * angle) / sa, math.sin(t * angle) / sa
+    return _normalized(tuple(wa * a[i] + wb * b[i] for i in range(3)))  # type: ignore[arg-type]
+
+
+def _cross(a: Vec3, b: Vec3) -> Vec3:
+    return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+
+
+def _normalized(v: Vec3) -> Vec3:
+    length = math.sqrt(v[0] ** 2 + v[1] ** 2 + v[2] ** 2)
+    return (v[0] / length, v[1] / length, v[2] / length) if length > 1e-12 else (0.0, 0.0, 1.0)
+
+
+def _orthogonal_up(up: Vec3, direction: Vec3) -> Vec3:
+    """``up`` made perpendicular to the view direction (VTK wants that)."""
+    d = sum(up[i] * direction[i] for i in range(3))
+    fixed = (up[0] - d * direction[0], up[1] - d * direction[1], up[2] - d * direction[2])
+    if math.sqrt(sum(c * c for c in fixed)) < 1e-6:
+        fixed = _cross(direction, (1.0, 0.0, 0.0))
+    return _normalized(fixed)
 
 
 def world_per_pixel(renderer: vtkRenderer, point: Vec3) -> float:
@@ -98,6 +135,10 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         super().__init__()
         self._picker = vtkPropPicker()
         self.pointer_handler: PointerHandler | None = None
+        # Widgets drawn over the view (view cube): they take clicks and hovers
+        # in their area first. Return True if the event was theirs.
+        self.overlay_click: Callable[[int, int], bool] | None = None
+        self.overlay_hover: Callable[[int, int], bool] | None = None
         self._button: str | None = None  # "left" / "middle" / "right"
         self._mode: str | None = None  # "handler" / "orbit" / "pan" / None (undecided)
         self._press: tuple[int, int] = (0, 0)
@@ -157,6 +198,9 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         if self._button is not None:
             return
         x, y = self._position()
+        if self.overlay_click is not None and self.overlay_click(x, y):
+            self._start("left", "overlay")
+            return
         ctrl = bool(self.GetInteractor().GetControlKey())
         owned = self.pointer_handler is not None and self.pointer_handler.press(x, y, ctrl)
         box = not owned and self.GetInteractor().GetShiftKey() and self._box_handler() is not None
@@ -183,7 +227,7 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         mode = self._mode
         self._button = self._mode = None
         handler = self.pointer_handler
-        if handler is None:
+        if handler is None or mode == "overlay":
             return
         if mode == "box":
             box = self._box_handler()
@@ -200,8 +244,12 @@ class FusionInteractorStyle(vtkInteractorStyleUser):
         x, y = self._position()
         handler = self.pointer_handler
         if self._button is None:
+            if self.overlay_hover is not None and self.overlay_hover(x, y):
+                return
             if handler is not None:
                 handler.hover(x, y)
+            return
+        if self._mode == "overlay":
             return
         if self._mode == "handler":
             if handler is not None:
@@ -328,6 +376,8 @@ class Viewport(QtInteractor):
     template_dropped = Signal(str, int, int)
     # Enter or Space with nothing to apply: repeat the last command.
     repeat_requested = Signal()
+    # A hint for the status bar (e.g. what a click on the view cube shows).
+    hint = Signal(str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent, auto_update=False, multi_samples=8)
@@ -344,7 +394,13 @@ class Viewport(QtInteractor):
         self._add_grid()
         self._add_origin_axes()
         self.renderer.AddObserver(vtkCommand.StartEvent, self._fit_clipping_range)
-        self.add_axes(interactive=False, line_width=2, labels_off=False)  # type: ignore[call-arg]
+        self.view_cube = ViewCube(self.renderer, self.turn_to)
+        self.view_cube.pixel_ratio = self.devicePixelRatioF()
+        self.interaction_style.overlay_click = self.view_cube.click
+        self.interaction_style.overlay_hover = self._hover_cube
+        self._on_cube = False
+        self.turn_ms = TURN_MS
+        self._turn: QVariantAnimation | None = None
         self.show_view("iso")
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
@@ -483,6 +539,48 @@ class Viewport(QtInteractor):
         camera.SetPosition(*view.direction)
         camera.SetViewUp(*view.up)
         self.fit_view()
+
+    def turn_to(self, view: StandardView) -> None:
+        """Look from ``view`` (view cube): the camera turns there smoothly about
+        the point it looks at, keeping the zoom."""
+        camera = self.renderer.GetActiveCamera()
+        focal = camera.GetFocalPoint()
+        position = camera.GetPosition()
+        distance = math.dist(position, focal)
+        start = tuple((position[i] - focal[i]) / distance for i in range(3))
+        start_up = camera.GetViewUp()
+        if self._turn is not None:
+            self._turn.stop()
+
+        def step(t: float) -> None:
+            direction = slerp(start, view.direction, t)
+            up = _orthogonal_up(slerp(start_up, view.up, t), direction)
+            camera.SetPosition(*(focal[i] + distance * direction[i] for i in range(3)))
+            camera.SetViewUp(*up)
+            self.renderer.ResetCameraClippingRange()
+            self.render()
+
+        if self.turn_ms <= 0:
+            step(1.0)
+            return
+        animation = self._turn = QVariantAnimation(self)
+        animation.setStartValue(0.0)
+        animation.setEndValue(1.0)
+        animation.setDuration(self.turn_ms)
+        animation.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        animation.valueChanged.connect(lambda value: step(float(value)))
+        animation.start()
+
+    def _hover_cube(self, x: int, y: int) -> bool:
+        view = self.view_cube.pick(x, y)
+        on_cube = self.view_cube.contains(x, y)
+        if on_cube:
+            text = self.tr("Ansicht von {0} (Klick)").format(describe(view)) if view else ""
+            self.hint.emit(text)
+        elif self._on_cube:
+            self.hint.emit("")
+        self._on_cube = on_cube
+        return on_cube
 
     def fit_view(self) -> None:
         """Zoom so that all parts are visible (or a default box if empty)."""

@@ -120,6 +120,7 @@ class MainWindow(QMainWindow):
         self.scene.context_menu_requested.connect(self.show_view_menu)
         self.viewport.template_dropped.connect(self.drop_template)
         self.viewport.repeat_requested.connect(self.repeat_last_tool)
+        self.viewport.hint.connect(self._show_status)
         self.navigation_hint = QLabel(
             self.tr(
                 "Links ziehen: drehen · Umschalt+ziehen: Rechteck · Rechts/Mitte ziehen: "
