@@ -1,12 +1,19 @@
 # Builds the Windows installer (and a portable zip) on a Windows runner.
 # Run it by hand (Actions > Windows installer > Run workflow) or push a tag
-# such as v0.2.0: then the files are also attached to a GitHub release.
+# such as v0.2.0: then the files are also attached to a GitHub release. A
+# push that changes the packaging builds it too (to check the installer).
 name: Windows installer
 
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+    branches: ["**"]
+    paths:
+      - "packaging/**"
+      - "tools/build_app.py"
+      - "tools/build_installer.py"
+      - ".github/workflows/windows-installer.yml"
 
 permissions:
   contents: write  # the release on a tag
