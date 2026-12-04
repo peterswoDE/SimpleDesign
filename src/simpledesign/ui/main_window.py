@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -12,25 +11,19 @@ from PySide6.QtCore import QPoint, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QCloseEvent, QKeySequence, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
-    QComboBox,
     QDockWidget,
     QFileDialog,
-    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMenu,
     QMessageBox,
-    QSlider,
     QStyle,
     QTabBar,
-    QToolBar,
     QWidget,
 )
 
 from simpledesign import __version__
 from simpledesign.app.controller import Controller
-from simpledesign.core.geometry.section import SectionPlane
 from simpledesign.core.io import sdz
 from simpledesign.core.io.export import ExportError, export
 from simpledesign.core.model import arrange, fit, front
@@ -38,7 +31,7 @@ from simpledesign.core.model.arrange import AlignMode
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import format_number
 from simpledesign.core.templates.template import Template
-from simpledesign.ui import icons
+from simpledesign.ui import command_bar, window_menus
 from simpledesign.ui.array_dialog import ArrayDialog
 from simpledesign.ui.assembly_pdf import write_assembly_pdf
 from simpledesign.ui.command_palette import CommandPalette, collect_commands
@@ -52,7 +45,6 @@ from simpledesign.ui.library_panel import LibraryPanel
 from simpledesign.ui.materials_dialog import MaterialsDialog
 from simpledesign.ui.parameters_panel import ParametersPanel
 from simpledesign.ui.properties_panel import PropertiesPanel
-from simpledesign.ui.ribbon import Ribbon, RibbonPage
 from simpledesign.ui.scene import Scene
 from simpledesign.ui.settings_dialog import (
     Preferences,
@@ -60,7 +52,6 @@ from simpledesign.ui.settings_dialog import (
     ShortcutsDialog,
     apply_saved_shortcuts,
 )
-from simpledesign.ui.shortcut_labels import show_shortcut
 from simpledesign.ui.sketch_editor import NewPartEditor, new_sketch_part
 from simpledesign.ui.templates_dialog import InsertTemplateDialog
 from simpledesign.ui.tool_panel import ToolPanel
@@ -76,6 +67,7 @@ from simpledesign.ui.tools import (
     Tool,
 )
 from simpledesign.ui.tree_panel import TreePanel
+from simpledesign.ui.view_modes import ViewModes
 from simpledesign.ui.viewport import Viewport
 
 VIEWPORT_MIN_WIDTH = 320
@@ -97,6 +89,12 @@ class _ListLayout:
 
 
 class MainWindow(QMainWindow):
+    # set up by window_menus and command_bar
+    arrange_menu: QMenu
+    joint_menu: QMenu
+    action_arrange_menu: QAction
+    action_joint_menu: QAction
+
     def __init__(self, controller: Controller | None = None, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.resize(1400, 900)
@@ -113,8 +111,8 @@ class MainWindow(QMainWindow):
 
         self._create_docks()
         self._create_actions()
-        self._create_menus()
-        self._create_toolbar()
+        window_menus.create_menus(self)
+        self.ribbon, self.toolbars = command_bar.build(self)
         self._init_shortcuts()
         self.apply_preferences(Preferences.load())
         self.statusBar().showMessage(self.tr("Bereit"), 3000)
@@ -563,84 +561,12 @@ class MainWindow(QMainWindow):
         self.action_array = QAction(self.tr("&Reihe kopieren…"), self)
         self.action_array.setToolTip(self.tr("Mehrere Kopien der Auswahl in einer Reihe"))
         self.action_array.triggered.connect(self.array_copy)
-        self.action_isolate = QAction(self.tr("Auswahl &isolieren"), self)
-        self.action_isolate.setCheckable(True)
-        self.action_isolate.setShortcut(QKeySequence("I"))
-        self.action_isolate.setToolTip(
-            self.tr("Nur die Auswahl zeigen (noch einmal: wieder alles)")
-        )
-        self.action_isolate.toggled.connect(self._isolate)
-        self.action_xray = QAction(self.tr("&Röntgenansicht"), self)
-        self.action_xray.setCheckable(True)
-        self.action_xray.setShortcut(QKeySequence("Alt+X"))
-        self.action_xray.setToolTip(self.tr("Alle nicht ausgewählten Teile durchsichtig"))
-        self.action_xray.toggled.connect(lambda on: setattr(self.scene, "xray", on))
-        self.scene.view_mode_changed.connect(self._sync_view_modes)
-        self.action_explode = QAction(self.tr("E&xplosionsansicht"), self)
-        self.action_explode.setCheckable(True)
-        self.action_explode.setShortcut(QKeySequence("X"))
-        self.action_explode.setToolTip(
-            self.tr("Teile auseinandergezogen zeigen (Abstand mit dem Regler unten)")
-        )
-        self.action_explode.toggled.connect(self._explode)
-        self.explode_slider = QSlider(Qt.Orientation.Horizontal)
-        self.explode_slider.setRange(5, 150)
-        self.explode_slider.setValue(60)
-        self.explode_slider.setFixedWidth(140)
-        self.explode_slider.setToolTip(self.tr("Abstand der Teile in der Explosionsansicht"))
-        self.explode_slider.valueChanged.connect(self._explode_amount)
-        self.explode_box = QWidget()
-        explode_layout = QHBoxLayout(self.explode_box)
-        explode_layout.setContentsMargins(0, 0, 0, 0)
-        explode_layout.addWidget(QLabel(self.tr("Explosion:")))
-        explode_layout.addWidget(self.explode_slider)
-        self.statusBar().addPermanentWidget(self.explode_box)
-        self.explode_box.hide()
-        self.action_section = QAction(self.tr("S&chnittansicht"), self)
-        self.action_section.setCheckable(True)
-        self.action_section.setShortcut(QKeySequence("C"))
-        self.action_section.setToolTip(
-            self.tr("Modell an einer Ebene aufschneiden, Schnittflächen schraffiert")
-        )
-        self.action_section.toggled.connect(self._section)
-        self.section_axis = QComboBox()
-        self.section_axis.addItems(["X", "Y", "Z"])
-        self.section_axis.setToolTip(self.tr("Richtung, quer zu der geschnitten wird"))
-        self.section_axis.currentIndexChanged.connect(self._section_axis_changed)
-        self.section_slider = QSlider(Qt.Orientation.Horizontal)
-        self.section_slider.setFixedWidth(160)
-        self.section_slider.setToolTip(self.tr("Lage der Schnittebene"))
-        self.section_slider.valueChanged.connect(self._apply_section)
-        self.section_value = QLabel()
-        self.section_value.setMinimumWidth(60)
-        self.section_flip = QCheckBox(self.tr("Umkehren"))
-        self.section_flip.setToolTip(self.tr("Die andere Seite des Schnitts zeigen"))
-        self.section_flip.toggled.connect(self._apply_section)
-        self.section_box = QWidget()
-        section_layout = QHBoxLayout(self.section_box)
-        section_layout.setContentsMargins(0, 0, 0, 0)
-        section_layout.addWidget(QLabel(self.tr("Schnitt:")))
-        for widget in (
-            self.section_axis,
-            self.section_slider,
-            self.section_value,
-            self.section_flip,
-        ):
-            section_layout.addWidget(widget)
-        self.statusBar().addPermanentWidget(self.section_box)
-        self.section_box.hide()
-        self.action_collisions = QAction(self.tr("&Kollisionen"), self)
-        self.action_collisions.setCheckable(True)
-        self.action_collisions.setShortcut(QKeySequence("K"))
-        self.action_collisions.setToolTip(
-            self.tr(
-                "Überschneidende Teile rot anzeigen (Verbindungen wie Nut oder Zapfen zählen nicht)"
-            )
-        )
-        self.action_collisions.toggled.connect(
-            lambda on: setattr(self.scene, "show_collisions", on)
-        )
-        self.scene.collisions_changed.connect(self._report_collisions)
+        self.view_modes = ViewModes(self)
+        self.action_isolate = self.view_modes.isolate
+        self.action_xray = self.view_modes.xray
+        self.action_explode = self.view_modes.explode
+        self.action_section = self.view_modes.section
+        self.action_collisions = self.view_modes.collisions
 
         self.action_fit = QAction(self.tr("Alles &zeigen"), self)
         self.action_fit.setShortcut(QKeySequence("F6"))
@@ -661,271 +587,6 @@ class MainWindow(QMainWindow):
 
         self.action_about = QAction(self.tr("Ü&ber SimpleDesign"), self)
         self.action_about.triggered.connect(self._show_about)
-
-    def _create_menus(self) -> None:
-        menu_bar = self.menuBar()
-
-        file_menu = menu_bar.addMenu(self.tr("&Datei"))
-        file_menu.addActions(
-            [self.action_new, self.action_open, self.action_save, self.action_save_as]
-        )
-        file_menu.addSeparator()
-        file_menu.addAction(self.action_export)
-        file_menu.addAction(self.action_drawing)
-        file_menu.addAction(self.cutlist_panel.export_action)
-        file_menu.addAction(self.cutlist_panel.variants_action)
-        file_menu.addAction(self.cutlist_panel.cnc_action)
-        file_menu.addAction(self.action_labels)
-        file_menu.addAction(self.action_assembly)
-        file_menu.addSeparator()
-        file_menu.addAction(self.action_quit)
-
-        edit_menu = menu_bar.addMenu(self.tr("&Bearbeiten"))
-        edit_menu.addActions([self.action_undo, self.action_redo, self.action_repeat])
-        edit_menu.addSeparator()
-        edit_menu.addActions([self.action_select_all, self.action_select_none])
-        edit_menu.addSeparator()
-        tree = self.tree_panel
-        edit_menu.addActions(
-            [tree.action_rename, tree.action_duplicate, tree.action_delete, tree.action_group]
-        )
-        edit_menu.addAction(self.action_array)
-        edit_menu.addAction(self.action_split)
-        edit_menu.addAction(self.action_set_distance)
-        edit_menu.addAction(self.action_extend)
-        edit_menu.addSeparator()
-        edit_menu.addActions([self.action_grain_join, self.action_grain_split])
-
-        insert_menu = menu_bar.addMenu(self.tr("&Einfügen"))
-        insert_menu.addActions(
-            [
-                self.action_add_board,
-                self.action_add_sketch_part,
-                self.action_add_group,
-                self.action_add_parameter,
-                self.action_insert_template,
-            ]
-        )
-        insert_menu.addAction(tree.action_save_template)
-        insert_menu.addSeparator()
-        insert_menu.addActions(
-            [
-                self.action_insert_divider,
-                self.action_insert_shelf,
-                self.action_insert_back,
-                self.action_insert_door,
-                self.action_insert_drawer,
-            ]
-        )
-        insert_menu.addAction(self.action_seat_groove)
-        insert_menu.addAction(self.action_split)
-
-        self.arrange_menu = menu_bar.addMenu(self.tr("An&ordnen"))
-        self._fill_arrange_menu(self.arrange_menu)
-
-        joint_menu = self.joint_menu = menu_bar.addMenu(self.tr("&Verbindung"))
-        joint_menu.addActions(list(self.joints_panel.add_actions.values()))
-        joint_menu.addSeparator()
-        joint_menu.addActions(list(self.joints_panel.fitting_actions.values()))
-        joint_menu.addAction(self.action_shelf_pins)
-
-        view_menu = menu_bar.addMenu(self.tr("&Ansicht"))
-        view_menu.addActions(list(self.view_actions.values()))
-        view_menu.addAction(self.action_fit)
-        view_menu.addSeparator()
-        view_menu.addActions([tree.action_toggle_visible, tree.action_transparent])
-        view_menu.addAction(self.action_snap)
-        view_menu.addAction(self.action_rotate_mode)
-        view_menu.addActions([self.action_measure, self.action_measure_points])
-        view_menu.addActions([self.action_simulation, self.action_hardware])
-        view_menu.addSeparator()
-        view_menu.addActions(
-            [
-                self.action_isolate,
-                self.action_xray,
-                self.action_explode,
-                self.action_section,
-                self.action_collisions,
-            ]
-        )
-        view_menu.addSeparator()
-        for dock in (
-            self.library_dock,
-            self.parts_dock,
-            self.properties_dock,
-            self.joints_dock,
-            self.parameters_dock,
-            self.cutlist_dock,
-            self.cutplan_dock,
-        ):
-            view_menu.addAction(dock.toggleViewAction())
-
-        extras_menu = menu_bar.addMenu(self.tr("E&xtras"))
-        extras_menu.addAction(self.action_materials)
-        extras_menu.addSeparator()
-        extras_menu.addAction(self.action_shortcuts)
-        extras_menu.addAction(self.action_settings)
-
-        help_menu = menu_bar.addMenu(self.tr("&Hilfe"))
-        help_menu.addAction(self.action_command_search)
-        help_menu.addAction(self.action_shortcuts)
-        help_menu.addSeparator()
-        help_menu.addAction(self.action_about)
-
-    def _create_toolbar(self) -> None:
-        """The command bar: quick access, tabs with icon groups, search."""
-        for action, name, short in (
-            (self.action_new, "new", ""),
-            (self.action_open, "open", ""),
-            (self.action_save, "save", ""),
-            (self.action_undo, "undo", ""),
-            (self.action_redo, "redo", ""),
-            (self.action_command_search, "search", self.tr("Befehl suchen   Strg+K")),
-            (self.action_add_board, "board", ""),
-            (self.action_add_sketch_part, "sketch", self.tr("Skizzenteil")),
-            (self.action_insert_template, "template", self.tr("Vorlage")),
-            (self.action_add_group, "group", ""),
-            (self.action_add_parameter, "parameter", ""),
-            (self.action_insert_divider, "divider", self.tr("Trennwand")),
-            (self.action_insert_shelf, "shelf", self.tr("Fachboden")),
-            (self.action_insert_back, "back", self.tr("Rückwand")),
-            (self.action_insert_door, "door", self.tr("Tür")),
-            (self.action_insert_drawer, "drawer", self.tr("Schublade")),
-            (self.action_split, "split", self.tr("Auftrennen")),
-            (self.action_rotate_mode, "rotate", self.tr("Drehen")),
-            (self.action_set_distance, "distance", self.tr("Abstand")),
-            (self.action_extend, "extend", self.tr("Bis Fläche")),
-            (self.action_array, "array", self.tr("Reihe")),
-            (self.action_measure, "measure", self.tr("Messen")),
-            (self.action_measure_points, "measure_points", self.tr("Punkte")),
-            (self.action_collisions, "collisions", self.tr("Kollisionen")),
-            (self.action_simulation, "simulation", self.tr("Simulation")),
-            (self.action_hardware, "hardware", self.tr("Beschläge")),
-            (self.view_actions["front"], "view_front", ""),
-            (self.view_actions["top"], "view_top", ""),
-            (self.view_actions["right"], "view_right", ""),
-            (self.view_actions["iso"], "view_iso", self.tr("Iso")),
-            (self.action_fit, "fit", self.tr("Alles")),
-            (self.action_isolate, "isolate", self.tr("Isolieren")),
-            (self.action_xray, "xray", self.tr("Röntgen")),
-            (self.action_explode, "explode", self.tr("Explosion")),
-            (self.action_section, "section", self.tr("Schnitt")),
-            (self.action_drawing, "drawing", self.tr("Zeichnung")),
-            (self.action_labels, "labels", self.tr("Etiketten")),
-            (self.action_assembly, "assembly", self.tr("Montage")),
-            (self.cutlist_panel.export_action, "cutlist", self.tr("Zuschnittliste")),
-            (self.cutlist_panel.cnc_action, "export", self.tr("CNC (DXF)")),
-            (self.action_export, "export", self.tr("3D-Modell")),
-        ):
-            action.setIcon(icons.icon(name))
-            if short:
-                action.setIconText(short)
-            show_shortcut(action)
-        # menus as buttons: arranging and joints have too many variants
-        self.action_arrange_menu = QAction(icons.icon("arrange"), self.tr("Anordnen"), self)
-        self.action_arrange_menu.setToolTip(self.tr("Ausrichten und verteilen (ab zwei Teilen)"))
-        self.action_arrange_menu.setMenu(self.arrange_menu)
-        self.action_joint_menu = QAction(icons.icon("joint"), self.tr("Verbindung"), self)
-        self.action_joint_menu.setToolTip(
-            self.tr("Dübel, Schrauben, Nut, Beschläge zwischen den gewählten Teilen")
-        )
-        self.action_joint_menu.setMenu(self.joint_menu)
-
-        ribbon = self.ribbon = Ribbon()
-        ribbon.quick.addActions([self.action_new, self.action_open, self.action_save])
-        ribbon.quick.addSeparator()
-        ribbon.quick.addActions([self.action_undo, self.action_redo])
-        ribbon.set_search_action(self.action_command_search)
-        self.toolbars: dict[str, QToolBar] = {"quick": ribbon.quick}
-        model = ribbon.add_page(self.tr("Modell"))
-        check = ribbon.add_page(self.tr("Prüfen"))
-        view = ribbon.add_page(self.tr("Ansicht"))
-        output = ribbon.add_page(self.tr("Ausgabe"))
-        groups: list[tuple[RibbonPage, str, str, list[QAction]]] = [
-            (
-                model,
-                "insert",
-                self.tr("Einfügen"),
-                [
-                    self.action_add_board,
-                    self.action_add_sketch_part,
-                    self.action_insert_template,
-                    self.action_add_group,
-                    self.action_add_parameter,
-                ],
-            ),
-            (
-                model,
-                "fit",
-                self.tr("Einpassen"),
-                [
-                    self.action_insert_divider,
-                    self.action_insert_shelf,
-                    self.action_insert_back,
-                    self.action_insert_door,
-                    self.action_insert_drawer,
-                    self.action_split,
-                ],
-            ),
-            (
-                model,
-                "modify",
-                self.tr("Ändern"),
-                [
-                    self.action_rotate_mode,
-                    self.action_set_distance,
-                    self.action_extend,
-                    self.action_array,
-                    self.action_arrange_menu,
-                    self.action_joint_menu,
-                ],
-            ),
-            (
-                check,
-                "measure",
-                self.tr("Messen"),
-                [self.action_measure, self.action_measure_points],
-            ),
-            (
-                check,
-                "check",
-                self.tr("Prüfen"),
-                [self.action_collisions, self.action_simulation, self.action_hardware],
-            ),
-            (
-                view,
-                "views",
-                self.tr("Blickrichtung"),
-                [*self.view_actions.values(), self.action_fit],
-            ),
-            (
-                view,
-                "display",
-                self.tr("Darstellung"),
-                [self.action_isolate, self.action_xray, self.action_explode, self.action_section],
-            ),
-            (
-                output,
-                "plans",
-                self.tr("Pläne"),
-                [self.action_drawing, self.action_labels, self.action_assembly],
-            ),
-            (
-                output,
-                "production",
-                self.tr("Fertigung"),
-                [self.cutlist_panel.export_action, self.cutlist_panel.cnc_action],
-            ),
-            (output, "export", self.tr("Export"), [self.action_export]),
-        ]
-        for page, name, title, actions in groups:
-            self.toolbars[name] = page.add_group(title, actions)
-        ribbon.restore()
-        bar = self.addToolBar(self.tr("Befehlsleiste"))
-        bar.setObjectName("toolbar_ribbon")
-        bar.setMovable(False)
-        bar.setFloatable(False)
-        bar.addWidget(ribbon)
 
     # ------------------------------------------------------------------ editing
     def _target_group(self) -> str | None:
@@ -1011,36 +672,6 @@ class MainWindow(QMainWindow):
         self.viewport.setFocus()
         return group
 
-    def show_view_menu(self, x: int, y: int) -> QMenu:
-        """Context menu of the 3D view (right click)."""
-        menu = QMenu(self)
-        tree = self.tree_panel
-        if self.action_repeat.isEnabled():
-            menu.addAction(self.action_repeat)
-            menu.addSeparator()
-        if self.controller.selection:
-            menu.addActions([tree.action_rename, tree.action_duplicate, tree.action_delete])
-            menu.addAction(self.action_array)
-            menu.addAction(self.action_split)
-            menu.addAction(self.action_isolate)
-            menu.addSeparator()
-            menu.addActions([tree.action_toggle_visible, tree.action_transparent])
-            menu.addAction(tree.action_group)
-            if len(self.controller.selection) >= 2:
-                self._fill_arrange_menu(menu.addMenu(self.tr("Anordnen")))
-            if self._single_board() is not None:
-                menu.addAction(self.action_seat_groove)
-            menu.addSeparator()
-        menu.addAction(self.action_add_board)
-        menu.addAction(self.action_insert_template)
-        menu.addSeparator()
-        menu.addAction(self.action_fit)
-        views = menu.addMenu(self.tr("Ansicht"))
-        views.addActions(list(self.view_actions.values()))
-        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        menu.popup(self.viewport.mapToGlobal(QPoint(x, y)))
-        return menu
-
     def _tool_action(self, text: str, shortcut: str, tip: str, make: Callable[[], Tool]) -> QAction:
         action = QAction(text, self)
         action.setCheckable(True)
@@ -1082,89 +713,6 @@ class MainWindow(QMainWindow):
                 action.setChecked(False)
                 action.blockSignals(False)
 
-    def _isolate(self, on: bool) -> None:
-        if on == self.scene.isolated:
-            return
-        boards = self.scene.selected_boards() if on else None
-        if on and not boards:
-            self.statusBar().showMessage(self.tr("Zum Isolieren erst Teile auswählen"), 5000)
-        self.scene.isolate(boards)
-
-    def _explode(self, on: bool) -> None:
-        self.explode_box.setVisible(on)
-        self.scene.explode = self.explode_slider.value() / 100 if on else 0.0
-
-    def _explode_amount(self, value: int) -> None:
-        if self.action_explode.isChecked():
-            self.scene.explode = value / 100
-
-    def _section(self, on: bool) -> None:
-        self.section_box.setVisible(on)
-        if on:
-            self._section_range(centre=self.section_slider.maximum() == 0)
-        self._apply_section()
-
-    def _section_range(self, centre: bool) -> None:
-        """Slider over the shown model along the cut axis."""
-        axis = self.section_axis.currentIndex()
-        box = self.scene.bounds(set(self.controller.doc.boards))
-        lo, hi = (box[0][axis], box[1][axis]) if box else (0.0, 1000.0)
-        slider = self.section_slider
-        slider.blockSignals(True)
-        slider.setRange(math.floor(lo), max(math.ceil(hi), math.floor(lo) + 1))
-        if centre or not slider.minimum() < slider.value() < slider.maximum():
-            slider.setValue(round((lo + hi) / 2))
-        slider.blockSignals(False)
-        if centre:
-            # keep the half away from the camera: the cut faces look at you
-            camera = self.scene.renderer.GetActiveCamera().GetPosition()
-            self.section_flip.blockSignals(True)
-            self.section_flip.setChecked(camera[axis] < (lo + hi) / 2)
-            self.section_flip.blockSignals(False)
-
-    def _section_axis_changed(self) -> None:
-        if self.action_section.isChecked():
-            self._section_range(centre=True)
-            self._apply_section()
-
-    def _apply_section(self) -> None:
-        position = self.section_slider.value()
-        self.section_value.setText(f"{position} mm")
-        if not self.action_section.isChecked():
-            self.scene.section = None
-            return
-        self.scene.section = SectionPlane(
-            self.section_axis.currentIndex(), float(position), self.section_flip.isChecked()
-        )
-
-    def _report_collisions(self) -> None:
-        if not self.scene.show_collisions:
-            return
-        found = self.scene.collisions
-        if not found:
-            self.statusBar().showMessage(self.tr("Keine Überschneidungen"), 5000)
-            return
-        boards = self.controller.doc.boards
-        pairs = sorted({f"{boards[c.first].name} ↔ {boards[c.second].name}" for c in found})
-        text = ", ".join(pairs[:4]) + (" …" if len(pairs) > 4 else "")
-        self.statusBar().showMessage(
-            self.tr("Überschneidungen ({0}): {1}").format(len(found), text)
-        )
-
-    def _sync_view_modes(self) -> None:
-        for action, on in (
-            (self.action_isolate, self.scene.isolated),
-            (self.action_xray, self.scene.xray),
-            (self.action_explode, self.scene.exploded),
-            (self.action_section, self.scene.section is not None),
-            (self.action_collisions, self.scene.show_collisions),
-        ):
-            action.blockSignals(True)
-            action.setChecked(on)
-            action.blockSignals(False)
-        self.explode_box.setVisible(self.scene.exploded)
-        self.section_box.setVisible(self.scene.section is not None)
-
     def array_copy(self) -> ArrayDialog | None:
         """Ask for count and spacing, then copy the selection in a row."""
         ids = list(self.controller.selection)
@@ -1195,7 +743,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(text, 5000)
         return pieces
 
-    def _single_board(self) -> str | None:
+    def single_board(self) -> str | None:
         selection = self.controller.selection
         if len(selection) == 1 and selection[0] in self.controller.doc.boards:
             return selection[0]
@@ -1203,7 +751,7 @@ class MainWindow(QMainWindow):
 
     def seat_in_groove(self) -> GrooveDialog | None:
         """Ask for the groove and fit the selected panel into it."""
-        board_id = self._single_board()
+        board_id = self.single_board()
         if board_id is None:
             self.statusBar().showMessage(self.tr("Bitte genau eine Platte auswählen"), 5000)
             return None
@@ -1232,11 +780,9 @@ class MainWindow(QMainWindow):
             self.preferences.snapping = enabled
             self.preferences.save()
 
-    def _fill_arrange_menu(self, menu: QMenu) -> None:
-        for index, (action, _minimum) in enumerate(self.align_actions):
-            if index and index % 3 == 0:
-                menu.addSeparator()
-            menu.addAction(action)
+    def show_view_menu(self, x: int, y: int) -> QMenu:
+        """Context menu of the 3D view (right click)."""
+        return window_menus.context_menu(self, x, y)
 
     def _align(self, axis: Axis, mode: AlignMode) -> None:
         self.controller.align(self.controller.selection, axis, mode)

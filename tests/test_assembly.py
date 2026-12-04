@@ -86,11 +86,11 @@ def test_exploded_view_in_the_window(tmp_path: Path, qtbot: QtBot) -> None:
         ((face, _edge),) = win.scene._board_actors[top]
         z = face.GetPosition()[2]
         win.action_explode.trigger()
-        assert win.scene.exploded and win.explode_box.isVisibleTo(win)
+        assert win.scene.exploded and win.view_modes.explode_box.isVisibleTo(win)
         assert win.scene.gizmo_origin() is None
         lifted = face.GetPosition()[2]
         assert lifted > z
-        win.explode_slider.setValue(win.explode_slider.maximum())
+        win.view_modes.explode_slider.setValue(win.view_modes.explode_slider.maximum())
         assert face.GetPosition()[2] > lifted
         # selecting still works, moving does not
         win.scene._press_board, win.scene._press_point = top, (400.0, 200.0, 1790.0)

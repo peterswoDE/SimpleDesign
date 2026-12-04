@@ -82,7 +82,7 @@ def test_section_view_in_the_window(qtbot: QtBot) -> None:
         assert scene.board_at(x, y) == right
 
         win.action_section.trigger()
-        assert scene.section is not None and win.section_box.isVisibleTo(win)
+        assert scene.section is not None and win.view_modes.section_box.isVisibleTo(win)
         assert scene.section.axis == 0
         ((face, edge),) = scene._board_actors[right]
         assert face.GetMapper().GetNumberOfClippingPlanes() == 1
@@ -96,20 +96,20 @@ def test_section_view_in_the_window(qtbot: QtBot) -> None:
 
         # the camera looks from +x: the cut faces it, the far half stays
         assert not scene.section.flip
-        win.section_flip.setChecked(True)
+        win.view_modes.section_flip.setChecked(True)
         assert scene.section.flip and scene.board_at(x, y) == right
-        win.section_axis.setCurrentIndex(2)
+        win.view_modes.section_axis.setCurrentIndex(2)
         assert scene.section.axis == 2
-        assert win.section_slider.minimum() <= scene.section.position
-        win.section_slider.setValue(win.section_slider.minimum() + 300)
-        assert scene.section.position == win.section_slider.minimum() + 300
+        assert win.view_modes.section_slider.minimum() <= scene.section.position
+        win.view_modes.section_slider.setValue(win.view_modes.section_slider.minimum() + 300)
+        assert scene.section.position == win.view_modes.section_slider.minimum() + 300
         if os.environ.get("SD_SHOT"):
             win.viewport.show_view("iso")
-            win.section_axis.setCurrentIndex(1)
+            win.view_modes.section_axis.setCurrentIndex(1)
             _shot(win, os.environ["SD_SHOT"])
 
         win.action_section.trigger()
-        assert scene.section is None and not win.section_box.isVisibleTo(win)
+        assert scene.section is None and not win.view_modes.section_box.isVisibleTo(win)
         assert face.GetMapper().GetNumberOfClippingPlanes() == 0
         assert not scene._cap_actor.GetVisibility()
     finally:
