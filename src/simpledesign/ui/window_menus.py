@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 
+from simpledesign.ui.marking_menu import MarkingMenu, Slot
+
 if TYPE_CHECKING:
     from simpledesign.ui.main_window import MainWindow
 
@@ -159,3 +161,40 @@ def context_menu(window: MainWindow, x: int, y: int) -> QMenu:
     menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
     menu.popup(window.viewport.mapToGlobal(QPoint(x, y)))
     return menu
+
+
+def marking_menu(window: MainWindow, x: int, y: int) -> MarkingMenu:
+    """The ring of commands at a right click (``x``, ``y``: viewport pixels).
+
+    The same direction always holds the same command: up repeats the last
+    tool, down opens the full context menu; the rest depends on whether
+    something is selected."""
+    tree = window.tree_panel
+    repeat = window.action_repeat
+    slots: list[Slot]  # N, NE, E, SE, S, SW, W, NW
+    first = repeat if repeat.isEnabled() else (repeat, window.tr("Wiederholen"))
+    if window.controller.selection:
+        slots = [
+            first,
+            (tree.action_duplicate, window.tr("Duplizieren")),
+            window.action_set_distance,
+            window.action_isolate,
+            None,
+            (tree.action_toggle_visible, window.tr("Ein-/Ausblenden")),
+            (tree.action_delete, window.tr("Löschen")),
+            (tree.action_group, window.tr("Gruppieren")),
+        ]
+    else:
+        slots = [
+            first,
+            window.action_add_board,
+            window.action_measure,
+            window.action_fit,
+            None,
+            (window.view_actions["iso"], window.tr("Iso-Ansicht")),
+            window.action_insert_template,
+            (window.action_command_search, window.tr("Befehl suchen")),
+        ]
+    ring = MarkingMenu(slots, more=lambda: context_menu(window, x, y), parent=window)
+    ring.popup_at(window.viewport.mapToGlobal(QPoint(x, y)))
+    return ring

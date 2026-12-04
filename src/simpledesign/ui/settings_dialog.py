@@ -38,6 +38,7 @@ class Preferences:
     groove_depth: float = 8.0
     groove_play: float = 0.5
     groove_distance: float = 10.0
+    marking_menu: bool = True  # right click: ring of commands (else the plain menu)
 
     @classmethod
     def load(cls) -> Preferences:
@@ -79,6 +80,13 @@ class SettingsDialog(QDialog):
         snap_form.addRow(self.snap_check)
         snap_form.addRow(_tr("Fangabstand"), self.snap_spin)
 
+        self.marking_check = QCheckBox(
+            _tr("Rechtsklick zeigt das Kreismenü (sonst gleich das Kontextmenü)")
+        )
+        self.marking_check.setChecked(prefs.marking_menu)
+        mouse_box = QGroupBox(_tr("Maus"))
+        QFormLayout(mouse_box).addRow(self.marking_check)
+
         self.autosave_spin = QSpinBox()
         self.autosave_spin.setRange(1, 60)
         self.autosave_spin.setSuffix(" min")
@@ -109,7 +117,7 @@ class SettingsDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
-        for box in (snap_box, save_box, board_box):
+        for box in (snap_box, mouse_box, save_box, board_box):
             layout.addWidget(box)
         layout.addWidget(buttons)
 
@@ -119,6 +127,7 @@ class SettingsDialog(QDialog):
             self._prefs,
             snapping=self.snap_check.isChecked(),
             snap_tolerance_px=self.snap_spin.value(),
+            marking_menu=self.marking_check.isChecked(),
             autosave_minutes=self.autosave_spin.value(),
             board_length=length,
             board_width=width,

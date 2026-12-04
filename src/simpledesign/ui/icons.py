@@ -51,6 +51,11 @@ SHAPES: dict[str, str] = {
     "split": '<rect x="2.5" y="8" width="7.5" height="8" fill="A"/>'
     '<rect x="14" y="8" width="7.5" height="8" fill="A"/>'
     '<path d="M12 3v18" stroke-dasharray="2 2"/>',
+    "duplicate": '<rect x="8" y="8" width="13" height="13" rx="1" fill="A"/>'
+    '<path d="M16 8V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v11a1 1 0 0 0 1 1h4"/>',
+    "delete": '<path d="M4 6h16M9 6V3.5h6V6M6 6l1 15h10l1-15"/><path d="M10 10v7M14 10v7"/>',
+    "visible": '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/>'
+    '<circle cx="12" cy="12" r="3" fill="A"/>',
     # ----------------------------------------------------------- selection
     "select_parts": '<path d="M2.5 9 11 5l7 3.5-8.5 4.5Z" fill="A"/>'
     '<path d="M2.5 9v2.5l7 3.5 8.5-4.5V8.5"/><path d="M14 13l7 3-3 1.2-1.2 3Z" fill="C"/>',

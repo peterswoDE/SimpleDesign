@@ -42,6 +42,7 @@ from simpledesign.ui.groove_dialog import GrooveDialog
 from simpledesign.ui.joints_panel import JointsPanel
 from simpledesign.ui.labels_dialog import LabelsDialog
 from simpledesign.ui.library_panel import LibraryPanel
+from simpledesign.ui.marking_menu import MarkingMenu
 from simpledesign.ui.materials_dialog import MaterialsDialog
 from simpledesign.ui.parameters_panel import ParametersPanel
 from simpledesign.ui.properties_panel import PropertiesPanel
@@ -117,7 +118,7 @@ class MainWindow(QMainWindow):
         self.apply_preferences(Preferences.load())
         self.statusBar().showMessage(self.tr("Bereit"), 3000)
         self.scene.status_message.connect(self._show_status)
-        self.scene.context_menu_requested.connect(self.show_view_menu)
+        self.scene.context_menu_requested.connect(self._right_click)
         self.viewport.template_dropped.connect(self.drop_template)
         self.viewport.repeat_requested.connect(self.repeat_last_tool)
         self.viewport.hint.connect(self._show_status)
@@ -808,6 +809,16 @@ class MainWindow(QMainWindow):
         if hasattr(self, "preferences") and self.preferences.snapping != enabled:
             self.preferences.snapping = enabled
             self.preferences.save()
+
+    def _right_click(self, x: int, y: int) -> None:
+        if self.preferences.marking_menu:
+            self.show_marking_menu(x, y)
+        else:
+            self.show_view_menu(x, y)
+
+    def show_marking_menu(self, x: int, y: int) -> MarkingMenu:
+        """Ring of eight commands around the cursor (right click), like Fusion."""
+        return window_menus.marking_menu(self, x, y)
 
     def show_view_menu(self, x: int, y: int) -> QMenu:
         """Context menu of the 3D view (right click)."""

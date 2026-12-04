@@ -213,3 +213,46 @@ def test_zoomed_out_the_grid_is_not_clipped(window: MainWindow) -> None:
                 (c - p) * d for c, p, d in zip((x, y, 0.0), position, direction, strict=True)
             )
             assert near <= depth <= far  # every grid corner lies between the planes
+
+
+def test_right_click_opens_the_ring_of_commands(window: MainWindow) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    from simpledesign.ui.marking_menu import MarkingMenu
+
+    window.action_add_board.trigger()
+    (board_id,) = window.controller.doc.boards
+    window.scene.context_menu_requested.emit(10, 10)
+    ring = QApplication.activePopupWidget()
+    assert isinstance(ring, MarkingMenu)
+    # each direction keeps its command; up repeats, but nothing was used yet
+    assert not ring.buttons["N"].isEnabled()
+    assert ring.buttons["W"].text() == "Löschen"
+    assert ring.more_button is ring.buttons["S"]
+    # numpad as a compass: 4 is left
+    ring.keyPressEvent(
+        QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_4, Qt.KeyboardModifier.NoModifier, "4")
+    )
+    assert board_id not in window.controller.doc.boards
+    assert not ring.isVisible()
+    # nothing selected: other commands; "Weitere" opens the full menu
+    ring = window.show_marking_menu(10, 10)
+    assert ring.buttons["NE"].text() == "Brett"
+    ring.buttons["S"].click()
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu) and window.action_fit in menu.actions()
+    menu.close()
+
+
+def test_the_ring_can_be_switched_off(window: MainWindow) -> None:
+    from dataclasses import replace
+
+    from PySide6.QtWidgets import QApplication, QMenu
+
+    window.apply_preferences(replace(window.preferences, marking_menu=False))
+    window.scene.context_menu_requested.emit(10, 10)
+    menu = QApplication.activePopupWidget()
+    assert isinstance(menu, QMenu)
+    menu.close()
