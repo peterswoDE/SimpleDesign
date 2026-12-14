@@ -51,6 +51,9 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
         (window.action_measure, "measure", window.tr("Messen")),
         (window.action_measure_points, "measure_points", window.tr("Punkte")),
         (window.action_dimension, "dimension", window.tr("Bemaßen")),
+        (window.action_room, "room", window.tr("Raum")),
+        (window.action_room_scan, "room_scan", window.tr("Scan")),
+        (window.action_show_room, "room_shown", window.tr("Raum zeigen")),
         (window.action_show_dimensions, "dimensions_shown", window.tr("Maße")),
         (window.action_collisions, "collisions", window.tr("Kollisionen")),
         (window.action_simulation, "simulation", window.tr("Simulation")),
@@ -145,6 +148,12 @@ def build(window: MainWindow) -> tuple[Ribbon, dict[str, QToolBar]]:
             "measure",
             window.tr("Messen"),
             [window.action_measure, window.action_measure_points, window.action_dimension],
+        ),
+        (
+            check,
+            "room",
+            window.tr("Raum"),
+            [window.action_room, window.action_room_scan, window.action_show_room],
         ),
         (
             check,

@@ -17,6 +17,7 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Iterable, Mapping
+from typing import Literal
 
 from simpledesign.core.ids import new_id
 from simpledesign.core.materials.edgeband import BandEdge, EdgeBand, builtin_edge_band
@@ -26,6 +27,7 @@ from simpledesign.core.model import fitting as fittings
 from simpledesign.core.model.dimension import Dimension, FaceRef
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.joint import Joint, JointKind, default_params
+from simpledesign.core.model.limits import PARAMETER_NAMES, Limits, ScanRef, Slope, Wall
 from simpledesign.core.model.part import (
     EDITABLE_PROPERTIES,
     POSITION,
@@ -90,6 +92,7 @@ class Document:
         self.joints: dict[str, Joint] = {}
         self.fittings: dict[str, Fitting] = {}
         self.dimensions: dict[str, Dimension] = {}
+        self.limits: Limits | None = None  # the room the furniture must fit in
         self.cut_settings = CutSettings()
         # Variants: name -> stored formula per parameter id (see variants.py).
         self.variants: dict[str, dict[str, str]] = {}
@@ -552,7 +555,76 @@ class Document:
         for dimension in list(self.dimensions.values()):
             if not dimension.board_ids() <= self.boards.keys():
                 del self.dimensions[dimension.id]
+        # The room goes with its measures.
+        if self.limits is not None:
+            self.limits = self.limits.without_missing(self.parameters)
         self.prune_materials()
+
+    # ================================================================== room
+    def set_room(
+        self,
+        width: str,
+        depth: str,
+        height: str,
+        slope: tuple[Wall, str, str] | None = None,
+        scan: ScanRef | Literal["keep"] | None = "keep",
+    ) -> Limits:
+        """Set the room (limits) to these measures (formulas). Its parameters
+        are made the first time (``Raum_B`` …) and changed afterwards; the
+        slope is ``(wall, knee height, pitch in degrees)``."""
+        old = self.limits
+        slope_ids: tuple[str | None, str | None] = (None, None)
+        if old is not None and old.slope is not None:
+            slope_ids = (old.slope.knee, old.slope.angle)
+
+        def parameter(key: str, text: str, existing: str | None) -> str:
+            if existing is not None and existing in self.parameters:
+                self.set_expression(existing, None, text)
+                return existing
+            name = self.unique_name(PARAMETER_NAMES[key], is_parameter=True)
+            return self.add_parameter(name, text).id
+
+        limits = Limits(
+            parameter("width", width, old.width if old else None),
+            parameter("depth", depth, old.depth if old else None),
+            parameter("height", height, old.height if old else None),
+            scan=(old.scan if old else None) if scan == "keep" else scan,
+        )
+        if slope is not None:
+            wall, knee, angle = slope
+            limits = Limits(
+                limits.width,
+                limits.depth,
+                limits.height,
+                Slope(
+                    wall,
+                    parameter("knee", knee, slope_ids[0]),
+                    parameter("angle", angle, slope_ids[1]),
+                ),
+                limits.scan,
+            )
+        elif old is not None and old.slope is not None:
+            unused = [i for i in slope_ids if i is not None and not self._used_elsewhere(i)]
+            self.delete(unused, {})
+        self.limits = limits
+        return limits
+
+    def set_room_scan(self, scan: ScanRef | None) -> None:
+        if self.limits is None:
+            raise ValueError("no room")
+        self.limits = Limits(
+            self.limits.width, self.limits.depth, self.limits.height, self.limits.slope, scan
+        )
+
+    def remove_room(self, values: Mapping[str, float]) -> None:
+        """Remove the room and its parameters (formulas using them keep the
+        last values)."""
+        limits, self.limits = self.limits, None
+        if limits is not None:
+            self.delete(limits.parameter_ids() & self.parameters.keys(), values)
+
+    def _used_elsewhere(self, param_id: str) -> bool:
+        return bool(self.external_references({param_id}))
 
     def add_dimension(self, first: FaceRef, second: FaceRef, at: tuple[float, float]) -> Dimension:
         dimension = Dimension(new_id(), first, second, at)

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 
 from simpledesign.core.model.document import Document
 from simpledesign.core.model.evaluate import Evaluation
+from simpledesign.core.model.limits import room as room_of
 from simpledesign.core.model.part import Axis
 
 type Vec3 = tuple[float, float, float]
@@ -73,6 +74,17 @@ def snap_targets(
                 face_formula = f"{other.name}.{prop}{suffix}"
                 targets.append(SnapTarget(face, face_formula))  # my start on the face
                 targets.append(SnapTarget(face - extent, f"{face_formula} - {own_size}", face))
+    # the far walls of the room (the near ones are at 0): the part stays there
+    limits = doc.limits
+    room = room_of(limits, evaluation) if limits is not None else None
+    if limits is not None and room is not None:
+        wall, param_id = {
+            Axis.X: (room.width, limits.width),
+            Axis.Y: (room.depth, limits.depth),
+            Axis.Z: (room.height, limits.height),
+        }[axis]
+        name = doc.parameters[param_id].name
+        targets.append(SnapTarget(wall - extent, f"{name} - {own_size}", wall))
     return targets
 
 

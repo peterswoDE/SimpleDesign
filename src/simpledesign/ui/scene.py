@@ -49,11 +49,13 @@ from simpledesign.core.geometry.mesh import part_mesh
 from simpledesign.core.geometry.placement import world_bounds
 from simpledesign.core.geometry.section import SectionPlane, section_cap
 from simpledesign.core.model import fit, transform
+from simpledesign.core.model.limits import Violation
 from simpledesign.core.model.machining import HardwareSolid, PartShape, hardware_solids
 from simpledesign.core.model.part import Axis
 from simpledesign.core.params.expression import add_offset
 from simpledesign.ui import guides, hud, selection_box, typed_value
 from simpledesign.ui.dimension_view import DimensionView
+from simpledesign.ui.room_view import PartBox, RoomView
 from simpledesign.ui.texts import number
 from simpledesign.ui.tools import Tool
 from simpledesign.ui.viewport import Viewport, world_per_pixel
@@ -170,6 +172,7 @@ class Scene(QObject):
     # Right click at a viewport position (logical pixels from the top-left).
     context_menu_requested = Signal(int, int)
     collisions_changed = Signal()  # the set of overlapping parts changed
+    room_changed = Signal()  # the room, or what sticks out of it, changed
 
     def __init__(self, viewport: Viewport, controller: Controller) -> None:
         super().__init__(viewport)
@@ -226,6 +229,9 @@ class Scene(QObject):
         self._create_overlay()
         self.dimensions = DimensionView(self.overlay)  # dimensions kept in the model
         self.selected_dimension: str | None = None
+        self.room_view = RoomView(self.renderer, self.overlay)  # limits
+        self.room_violations: list[Violation] = []
+        self._room_key: object = None
         self._top = hud.top_layer(self.renderer)  # 2D: rectangle, cursor label
         self._rubber = selection_box.RubberBand(self._top)
         self.cursor_label = hud.CursorLabel(self._top)
@@ -573,6 +579,7 @@ class Scene(QObject):
         if self.selected_dimension not in doc.dimensions or self.controller.selection:
             self.selected_dimension = None
         self.dimensions.update(doc, evaluation, self.selected_dimension)
+        self._update_room()
         self._place_gizmo()
         if self.tool is not None:
             self.tool.scene_rebuilt()
@@ -1123,6 +1130,35 @@ class Scene(QObject):
             self.viewport.render()
             return True
         return self._press_part(x, y)
+
+    # ============================================================= room
+    def _update_room(self) -> None:
+        """Draw the room and what sticks out of it; tell when that changed."""
+        room = self.controller.room()
+        violations = self.controller.room_violations() if room is not None else []
+        shapes = self.controller.evaluation.machining.parts
+        parts: list[PartBox] = []
+        for board_id in dict.fromkeys(v.board_id for v in violations):
+            if board_id in self._board_actors:
+                parts += [(s.origin, s.size, s.rotation) for s in shapes.get(board_id, [])]
+        limits = self.controller.doc.limits
+        self.room_view.update(
+            room, parts, {v.side for v in violations}, limits.scan if limits else None
+        )
+        key = (room, [(v.board_id, v.side, round(v.amount, 1)) for v in violations])
+        if key != self._room_key:
+            self._room_key = key
+            self.room_violations = violations
+            self.room_changed.emit()
+
+    @property
+    def show_room(self) -> bool:
+        return self.room_view.visible
+
+    @show_room.setter
+    def show_room(self, on: bool) -> None:
+        self.room_view.visible = on
+        self.rebuild()
 
     # ============================================================= dimensions
     def _press_dimension(self, x: int, y: int) -> bool:

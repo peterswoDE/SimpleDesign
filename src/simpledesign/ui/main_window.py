@@ -46,6 +46,7 @@ from simpledesign.ui.marking_menu import MarkingMenu
 from simpledesign.ui.materials_dialog import MaterialsDialog
 from simpledesign.ui.parameters_panel import ParametersPanel
 from simpledesign.ui.properties_panel import PropertiesPanel
+from simpledesign.ui.room_dialog import RoomDialog, side_names
 from simpledesign.ui.scene import Scene
 from simpledesign.ui.settings_dialog import (
     Preferences,
@@ -55,6 +56,7 @@ from simpledesign.ui.settings_dialog import (
 )
 from simpledesign.ui.sketch_editor import NewPartEditor, new_sketch_part
 from simpledesign.ui.templates_dialog import InsertTemplateDialog
+from simpledesign.ui.texts import number
 from simpledesign.ui.tool_panel import ToolPanel
 from simpledesign.ui.tools import (
     DimensionTool,
@@ -131,6 +133,10 @@ class MainWindow(QMainWindow):
         )
         self.navigation_hint.setStyleSheet("color: palette(placeholder-text)")
         self.selection_info = QLabel()
+        self.room_info = QLabel()
+        self.room_info.hide()
+        self.statusBar().addPermanentWidget(self.room_info)
+        self.scene.room_changed.connect(self._update_room_info)
         self.statusBar().addPermanentWidget(self.selection_info)
         self.statusBar().addPermanentWidget(self.navigation_hint)
         self.controller.selection_changed.connect(self._update_selection_info)
@@ -532,6 +538,27 @@ class MainWindow(QMainWindow):
             ),
             lambda: DimensionTool(self.scene),
         )
+        self.action_room = QAction(self.tr("&Raum (Limits) …"), self)
+        self.action_room.setToolTip(
+            self.tr(
+                "Die echten Maße des Raums oder der Nische eintragen (auch Dachschräge): "
+                "das Möbel muss hineinpassen, Teile, die herausragen, werden rot"
+            )
+        )
+        self.action_room.triggered.connect(self.show_room_dialog)
+        self.action_room_scan = QAction(self.tr("Raumscan &laden …"), self)
+        self.action_room_scan.setToolTip(
+            self.tr(
+                "Einen 3D-Scan des Raums aus einer Handy-App laden (OBJ, GLB, PLY, STL): "
+                "die Maße werden daraus bestimmt, der Scan im Modell gezeigt"
+            )
+        )
+        self.action_room_scan.triggered.connect(lambda: self.show_room_dialog(scan=True))
+        self.action_show_room = QAction(self.tr("Raum &zeigen"), self)
+        self.action_show_room.setCheckable(True)
+        self.action_show_room.setChecked(True)
+        self.action_show_room.setToolTip(self.tr("Wände, Decke und Scan des Raums zeigen"))
+        self.action_show_room.toggled.connect(lambda on: setattr(self.scene, "show_room", on))
         self.action_show_dimensions = QAction(self.tr("Bemaßungen &zeigen"), self)
         self.action_show_dimensions.setCheckable(True)
         self.action_show_dimensions.setChecked(True)
@@ -706,6 +733,41 @@ class MainWindow(QMainWindow):
         self.activateWindow()
         self.viewport.setFocus()
         return group
+
+    def show_room_dialog(self, scan: bool = False) -> RoomDialog:
+        dialog = RoomDialog(self.controller, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.show()
+        if scan:
+            dialog.choose_scan()
+        return dialog
+
+    def _update_room_info(self) -> None:
+        """The room in the status bar: everything fits, or what sticks out."""
+        room = self.controller.room()
+        if room is None:
+            self.room_info.hide()
+            return
+        violations = self.scene.room_violations
+        self.room_info.show()
+        if not violations:
+            self.room_info.setText(self.tr("Raum: passt"))
+            self.room_info.setStyleSheet("color: #2e7d32")
+            self.room_info.setToolTip(self.tr("Alle Teile liegen im Raum"))
+            return
+        names = side_names()
+        boards = self.controller.doc.boards
+        lines = [
+            self.tr("{0}: {1} mm {2}").format(
+                boards[v.board_id].name, number(round(v.amount, 1)), names[v.side]
+            )
+            for v in violations
+        ]
+        parts = len({v.board_id for v in violations})
+        self.room_info.setText(self.tr("Raum: {0} Teil(e) ragen heraus").format(parts))
+        self.room_info.setStyleSheet("color: #c62828; font-weight: bold")
+        self.room_info.setToolTip("\n".join(lines[:20]))
+        self.statusBar().showMessage(lines[0], 6000)
 
     def _show_dimensions(self, on: bool) -> None:
         self.scene.dimensions.visible = on

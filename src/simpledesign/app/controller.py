@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import TypeVar, override
+from typing import Literal, TypeVar, override
 
 from PySide6.QtCore import QObject, QStandardPaths, QTimer, Signal
 from PySide6.QtGui import QUndoCommand, QUndoStack
@@ -24,12 +24,22 @@ from PySide6.QtGui import QUndoCommand, QUndoStack
 from simpledesign.core.io import sdz
 from simpledesign.core.materials.edgeband import BandEdge, EdgeBand
 from simpledesign.core.materials.library import LibraryError, MaterialLibrary
-from simpledesign.core.model import arrange, backpanel, fit, front, split, transform, variants
+from simpledesign.core.model import (
+    arrange,
+    backpanel,
+    fit,
+    front,
+    limits,
+    split,
+    transform,
+    variants,
+)
 from simpledesign.core.model.dimension import FaceRef
 from simpledesign.core.model.document import Document, ref_key
 from simpledesign.core.model.evaluate import Evaluation, Evaluator
 from simpledesign.core.model.fitting import FittingKind
 from simpledesign.core.model.joint import JointKind
+from simpledesign.core.model.limits import ScanRef, Wall
 from simpledesign.core.model.part import Axis, Orientation, SketchCut
 from simpledesign.core.model.settings import CutSettings
 from simpledesign.core.params.errors import ErrorCode, FormulaError
@@ -352,6 +362,41 @@ class Controller(QObject):
                 del d.dimensions[dimension_id]
 
         self.execute(self.tr("Bemaßung löschen"), change)
+
+    # ------------------------------------------------------------------ room
+    def set_room(
+        self,
+        width: str,
+        depth: str,
+        height: str,
+        slope: tuple[Wall, str, str] | None = None,
+        scan: ScanRef | Literal["keep"] | None = "keep",
+    ) -> bool:
+        """Set the room (limits); False if a measure is not a valid formula."""
+        try:
+            self.execute(
+                self.tr("Raum festlegen"),
+                lambda d: d.set_room(width, depth, height, slope, scan),
+            )
+        except FormulaError:
+            return False
+        return True
+
+    def set_room_scan(self, scan: ScanRef | None) -> None:
+        self.execute(self.tr("Raumscan"), lambda d: d.set_room_scan(scan))
+
+    def remove_room(self) -> None:
+        if self.doc.limits is not None:
+            values = dict(self.evaluation.values)
+            self.execute(self.tr("Raum entfernen"), lambda d: d.remove_room(values))
+
+    def room(self) -> limits.Room | None:
+        if self.doc.limits is None:
+            return None
+        return limits.room(self.doc.limits, self.evaluation)
+
+    def room_violations(self) -> list[limits.Violation]:
+        return limits.check(self.doc, self.evaluation)
 
     # ------------------------------------------------------------------ variants
     def add_variant(self, name: str) -> bool:

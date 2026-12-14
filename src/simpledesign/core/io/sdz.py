@@ -27,6 +27,7 @@ from simpledesign.core.model.dimension import Dimension, FaceRef
 from simpledesign.core.model.document import Document
 from simpledesign.core.model.fitting import Fitting, FittingKind
 from simpledesign.core.model.joint import Joint, JointKind, default_params
+from simpledesign.core.model.limits import Limits, ScanRef, Slope, Wall
 from simpledesign.core.model.part import (
     EDITABLE_PROPERTIES,
     Axis,
@@ -43,7 +44,7 @@ from simpledesign.core.model.settings import CutSettings
 from simpledesign.core.sketch.model import from_dict as sketch_from_dict
 from simpledesign.core.sketch.model import to_dict as sketch_to_dict
 
-FORMAT_VERSION = 7
+FORMAT_VERSION = 8
 FILE_SUFFIX = ".sdz"
 
 type Json = dict[str, Any]
@@ -94,6 +95,12 @@ def _migrate_6_to_7(data: Json) -> Json:
     return data
 
 
+def _migrate_7_to_8(data: Json) -> Json:
+    """Limits: the room the furniture has to fit in."""
+    data.setdefault("limits", None)
+    return data
+
+
 MIGRATIONS: dict[int, Callable[[Json], Json]] = {
     1: _migrate_1_to_2,
     2: _migrate_2_to_3,
@@ -101,6 +108,7 @@ MIGRATIONS: dict[int, Callable[[Json], Json]] = {
     4: _migrate_4_to_5,
     5: _migrate_5_to_6,
     6: _migrate_6_to_7,
+    7: _migrate_7_to_8,
 }
 
 
@@ -113,6 +121,56 @@ def _face_ref(data: Json) -> FaceRef:
     if axis not in (0, 1, 2):
         raise ValueError(f"face axis {axis}")
     return FaceRef(str(data["board_id"]), axis, bool(data["high"]), int(data["copy"]))
+
+
+def _limits_to_dict(limits: Limits | None) -> Json | None:
+    if limits is None:
+        return None
+    slope, scan = limits.slope, limits.scan
+    return {
+        "width": limits.width,
+        "depth": limits.depth,
+        "height": limits.height,
+        "slope": None
+        if slope is None
+        else {"wall": slope.wall.value, "knee": slope.knee, "angle": slope.angle},
+        "scan": None
+        if scan is None
+        else {
+            "path": scan.path,
+            "up": scan.up,
+            "scale": scan.scale,
+            "angle": scan.angle,
+            "offset": list(scan.offset),
+        },
+    }
+
+
+def _limits(data: Json | None) -> Limits | None:
+    if data is None:
+        return None
+    slope = data["slope"]
+    scan = data["scan"]
+    if scan is not None and scan["up"] not in ("y", "z"):
+        raise ValueError(f"scan up axis {scan['up']}")
+    ox, oy, oz = (float(c) for c in scan["offset"]) if scan is not None else (0.0, 0.0, 0.0)
+    return Limits(
+        str(data["width"]),
+        str(data["depth"]),
+        str(data["height"]),
+        None
+        if slope is None
+        else Slope(Wall(slope["wall"]), str(slope["knee"]), str(slope["angle"])),
+        None
+        if scan is None
+        else ScanRef(
+            str(scan["path"]),
+            str(scan["up"]),
+            float(scan["scale"]),
+            float(scan["angle"]),
+            (ox, oy, oz),
+        ),
+    )
 
 
 class FileFormatError(Exception):
@@ -193,6 +251,7 @@ def to_dict(doc: Document) -> Json:
             }
             for d in doc.dimensions.values()
         ],
+        "limits": _limits_to_dict(doc.limits),
         "variants": [
             {"name": name, "values": values} for name, values in variants.synced(doc).items()
         ],
@@ -285,6 +344,7 @@ def from_dict(data: Json) -> Document:
             doc.dimensions[d["id"]] = Dimension(
                 str(d["id"]), _face_ref(d["first"]), _face_ref(d["second"]), (u, v)
             )
+        doc.limits = _limits(data["limits"])
         for v in data["variants"]:
             doc.variants[str(v["name"])] = {
                 str(k): str(e) for k, e in v["values"].items() if k in doc.parameters
@@ -322,6 +382,8 @@ def _check_references(doc: Document) -> None:
     for d in doc.dimensions.values():
         if not d.board_ids() <= doc.boards.keys():
             raise FileFormatError(f"dimension {d.id} refers to an unknown board")
+    if doc.limits is not None and not doc.limits.parameter_ids() <= doc.parameters.keys():
+        raise FileFormatError("the room refers to an unknown parameter")
 
 
 def migrate(data: Json) -> Json:

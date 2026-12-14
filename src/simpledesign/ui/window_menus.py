@@ -71,6 +71,8 @@ def create_menus(window: MainWindow) -> None:
     )
     insert_menu.addAction(window.action_seat_groove)
     insert_menu.addAction(window.action_split)
+    insert_menu.addSeparator()
+    insert_menu.addActions([window.action_room, window.action_room_scan])
 
     window.arrange_menu = menu_bar.addMenu(window.tr("An&ordnen"))
     fill_arrange_menu(window, window.arrange_menu)
@@ -92,6 +94,7 @@ def create_menus(window: MainWindow) -> None:
         [window.action_measure, window.action_measure_points, window.action_dimension]
     )
     view_menu.addAction(window.action_show_dimensions)
+    view_menu.addAction(window.action_show_room)
     view_menu.addActions([window.action_simulation, window.action_hardware])
     view_menu.addSeparator()
     view_menu.addActions(
