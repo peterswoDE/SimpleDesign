@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SimpleDesign – Raum messen</title>
+<style>
+  :root { --blue: #2e7de1; --ink: #1d232b; --muted: #65707e; --line: #d6dbe1; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         color: var(--ink); background: #f3f5f8; }
+  header { background: var(--blue); color: #fff; padding: 14px 18px; }
+  header h1 { margin: 0; font-size: 19px; }
+  header p { margin: 2px 0 0; opacity: .85; font-size: 14px; }
+  main { padding: 12px; max-width: 560px; margin: 0 auto; }
+  section { background: #fff; border-radius: 12px; padding: 14px 16px; margin-bottom: 12px;
+            box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 14px; margin: 0 0 10px; }
+  label { display: block; font-size: 14px; color: var(--muted); margin-top: 10px; }
+  input, select { width: 100%; font: inherit; padding: 10px 12px; border: 1px solid var(--line);
+                  border-radius: 8px; background: #fff; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .check { display: flex; gap: 8px; align-items: center; margin-top: 14px; color: var(--ink); }
+  .check input { width: auto; }
+  button { width: 100%; margin-top: 14px; padding: 13px; border: 0; border-radius: 10px;
+           background: var(--blue); color: #fff; font: inherit; font-weight: 600; }
+  button:disabled { opacity: .5; }
+  .status { margin-top: 10px; font-size: 15px; min-height: 1.4em; }
+  .ok { color: #2e7d32; } .err { color: #c62828; }
+  progress { width: 100%; margin-top: 10px; }
+  #slope { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Raum messen</h1>
+  <p>Die Maße gehen direkt an SimpleDesign auf dem Computer.</p>
+</header>
+<main>
+  <section>
+    <h2>Maße eingeben</h2>
+    <p class="hint">Mit Zollstock oder Laser messen, von Wand zu Wand.
+      Ursprung ist die linke vordere Ecke am Boden.</p>
+    <label for="unit">Einheit</label>
+    <select id="unit"><option value="10">cm</option><option value="1">mm</option>
+      <option value="1000">m</option></select>
+    <div class="row">
+      <div><label for="width">Breite (links → rechts)</label>
+        <input id="width" inputmode="decimal" autocomplete="off"></div>
+      <div><label for="depth">Tiefe (vorne → hinten)</label>
+        <input id="depth" inputmode="decimal" autocomplete="off"></div>
+    </div>
+    <label for="height">Höhe (Boden → Decke)</label>
+    <input id="height" inputmode="decimal" autocomplete="off">
+    <div class="check"><input type="checkbox" id="has_slope">
+      <label for="has_slope" style="margin:0;color:inherit">Dachschräge</label></div>
+    <div id="slope">
+      <label for="wall">Die Schräge kommt herunter an der</label>
+      <select id="wall"><option value="back">hinteren Wand</option>
+        <option value="left">linken Wand</option><option value="right">rechten Wand</option>
+        <option value="front">vorderen Wand</option></select>
+      <div class="row">
+        <div><label for="knee">Kniestock (Höhe dort)</label>
+          <input id="knee" inputmode="decimal" autocomplete="off"></div>
+        <div><label for="angle">Neigung (Grad)</label>
+          <input id="angle" inputmode="decimal" autocomplete="off" value="45"></div>
+      </div>
+    </div>
+    <button id="send">An SimpleDesign senden</button>
+    <div class="status" id="send_status"></div>
+  </section>
+  <section>
+    <h2>Raumscan senden</h2>
+    <p class="hint">Den Raum mit einer Scan-App aufnehmen (z.&nbsp;B. Polycam, 3d Scanner App,
+      Scaniverse), als OBJ, GLB, PLY oder STL exportieren und hier auswählen.
+      SimpleDesign bestimmt daraus Wände, Höhe und Dachschräge.</p>
+    <input type="file" id="file" accept=".obj,.glb,.gltf,.ply,.stl">
+    <button id="upload" disabled>Scan senden</button>
+    <progress id="progress" value="0" max="100" hidden></progress>
+    <div class="status" id="upload_status"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const base = location.pathname.replace(/\/$/, "");
+function show(id, text, ok) {
+  const el = $(id); el.textContent = text; el.className = "status " + (ok ? "ok" : "err");
+}
+function value(id) {
+  const text = $(id).value.trim().replace(",", ".");
+  return text === "" ? NaN : Number(text);
+}
+$("has_slope").addEventListener("change", (e) => {
+  $("slope").style.display = e.target.checked ? "block" : "none";
+});
+$("send").addEventListener("click", async () => {
+  const unit = Number($("unit").value);
+  const body = { width: value("width") * unit, depth: value("depth") * unit,
+                 height: value("height") * unit, slope: null };
+  if ($("has_slope").checked) {
+    body.slope = { wall: $("wall").value, knee: value("knee") * unit, angle: value("angle") };
+  }
+  const numbers = [body.width, body.depth, body.height];
+  if (body.slope) numbers.push(body.slope.knee, body.slope.angle);
+  if (numbers.some((n) => !(n > 0))) { show("send_status", "Bitte alle Maße eintragen.", false); return; }
+  $("send").disabled = true;
+  try {
+    const answer = await fetch(base + "/measures", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!answer.ok) throw new Error(await answer.text());
+    show("send_status", "Gesendet – die Maße stehen jetzt in SimpleDesign.", true);
+  } catch (error) {
+    show("send_status", "Nicht gesendet: " + error.message, false);
+  } finally { $("send").disabled = false; }
+});
+$("file").addEventListener("change", () => { $("upload").disabled = !$("file").files.length; });
+$("upload").addEventListener("click", () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  const request = new XMLHttpRequest();
+  request.open("POST", base + "/scan?name=" + encodeURIComponent(file.name));
+  $("progress").hidden = false; $("upload").disabled = true;
+  request.upload.onprogress = (e) => { if (e.lengthComputable) $("progress").value = 100 * e.loaded / e.total; };
+  request.onload = () => {
+    $("upload").disabled = false; $("progress").hidden = true;
+    if (request.status === 200) show("upload_status", "Scan gesendet – SimpleDesign wertet ihn aus.", true);
+    else show("upload_status", "Nicht gesendet: " + request.responseText, false);
+  };
+  request.onerror = () => { $("upload").disabled = false; show("upload_status", "Keine Verbindung zum Computer.", false); };
+  request.send(file);
+});
+</script>
+</body>
+</html>

@@ -60,3 +60,13 @@ def _obj(path: Path, mesh: pv.PolyData) -> None:
     lines = [f"v {p[0]:.5f} {p[1]:.5f} {p[2]:.5f}" for p in mesh.points]
     lines += [f"f {a} {b} {c}" for a, b, c in faces]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def scan_glb(path: Path, **kwargs: object) -> Path:
+    """The same scan as glTF binary (what Polycam's free plan exports)."""
+    obj = scan(path.with_suffix(".obj"), **kwargs)  # type: ignore[arg-type]
+    plotter = pv.Plotter(off_screen=True)
+    plotter.add_mesh(pv.read(str(obj)))
+    plotter.export_gltf(str(path), rotate_scene=False)  # glTF is Y up, like the scan
+    plotter.close()
+    return path

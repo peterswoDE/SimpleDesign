@@ -19,7 +19,7 @@ from simpledesign.core.model.part import Axis
 from simpledesign.ui.main_window import MainWindow
 from simpledesign.ui.room_dialog import RoomDialog
 from tests.furniture import board_id, build_korpus, param_id
-from tests.room_scans import scan
+from tests.room_scans import scan, scan_glb
 
 
 def _names(doc: object, violations: list[limits.Violation]) -> set[tuple[str, Side]]:
@@ -184,6 +184,13 @@ def test_the_placed_scan_lines_up_with_the_room(tmp_path: Path) -> None:
     placed = room_scan.place_scan(points, fit.scan)
     assert placed.min(axis=0) == pytest.approx((0, 0, 0), abs=1)
     assert placed.max(axis=0) == pytest.approx((4200, 3100, 2500), abs=1)
+
+
+def test_glb_scans(tmp_path: Path) -> None:
+    path = scan_glb(tmp_path / "room.glb")
+    fit = room_scan.analyse(*room_scan.load_scan(path), str(path))
+    assert (fit.width, fit.depth, fit.height) == (4200, 3100, 2500)
+    assert fit.slope == (Wall.BACK, 1000, 40.0)
 
 
 def test_z_up_millimetre_files(tmp_path: Path) -> None:

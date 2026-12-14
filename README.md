@@ -65,6 +65,37 @@ Klick treffen würde. Mit dem Auswahlfilter (Modell › Auswahl) wählt ein Klic
 statt eines Teils das ganze Möbel (die äußerste Gruppe); Doppelklick geht dann
 zum Teil hinunter.
 
+### Raum (Limits)
+
+Unter **Prüfen › Raum** (oder Einfügen › Raum …) trägt man die echten Maße des
+Raums oder der Nische ein, in die das Möbel passen muss: Breite, Tiefe, Höhe
+und auf Wunsch eine Dachschräge (an welcher Wand sie herunterkommt, Kniestock,
+Neigung). Ursprung ist die linke vordere Ecke am Boden.
+
+- Die Maße sind Parameter (`Raum_B`, `Raum_T`, `Raum_H`, `Raum_Kniestock`,
+  `Raum_Neigung`) und lassen sich in Formeln nutzen, z. B.
+  `Korpus.y = Raum_T - Korpus.T` (an die Rückwand) oder `B = Raum_B - 20`.
+  Varianten können verschiedene Räume halten.
+- Die 3D-Ansicht zeigt die Wände von innen; was aus dem Raum oder in die
+  Dachschräge ragt, wird rot. Die Statusleiste meldet „Raum: passt“ oder
+  welche Teile wie weit herausragen.
+- Beim Verschieben rasten Teile an den Wänden ein und bleiben per Formel dort,
+  auch wenn sich das Raummaß ändert.
+
+**Raum scannen:** Mit einer Scan-App auf dem Handy den Raum aufnehmen und als
+GLB/glTF, OBJ, PLY oder STL exportieren (z. B. Polycam – im kostenlosen Tarif
+GLB –, 3d Scanner App, Scaniverse; welche Formate eine App anbietet, hängt von
+App und Tarif ab). Im Raum-Dialog „Aus Scan übernehmen …“ wählen: SimpleDesign
+erkennt Oben-Achse, Einheit und Drehung, findet Wände, Boden, Decke und
+Dachschräge (Fensterlaibungen, Türen und Möbel im Scan stören nicht) und zeigt
+den Scan als graue Referenz im Modell.
+
+**Vom Handy senden (ohne App-Installation):** Im Raum-Dialog „Vom Handy …“
+zeigt einen QR-Code. Das Handy (im selben WLAN) öffnet damit eine Seite, auf
+der man gemessene Maße (cm, mm oder m) eintippt oder die Scan-Datei auswählt –
+beides landet direkt im Raum-Dialog. Die Seite ist nur erreichbar, solange das
+Fenster offen ist, und nur über die geheime Adresse im QR-Code.
+
 ### Tastatur
 
 | Taste | Wirkung |

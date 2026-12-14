@@ -26,12 +26,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from simpledesign.app.controller import Controller
+from simpledesign.app.controller import Controller, default_recovery_dir
+from simpledesign.app.phone_link import PhoneLink
 from simpledesign.core.geometry.room_scan import SUFFIXES, ScanFit, analyse, load_scan
 from simpledesign.core.model.limits import ScanRef, Side, Wall
+from simpledesign.ui.phone_dialog import PhoneDialog
 from simpledesign.ui.texts import number
 
 WALLS = (Wall.LEFT, Wall.RIGHT, Wall.FRONT, Wall.BACK)
+
+
+def scan_folder() -> Path:
+    """Where scans sent from a phone are kept."""
+    return default_recovery_dir() / "scans"
+
+
 UPS = (None, "y", "z")
 SCALES = (None, 1000.0, 10.0, 1.0)
 
@@ -125,6 +134,15 @@ class RoomDialog(QDialog):
             )
         )
         self.scan_button.clicked.connect(self.choose_scan)
+        self.phone_button = QPushButton(self.tr("Vom Handy …"))
+        self.phone_button.setToolTip(
+            self.tr(
+                "Ein QR-Code öffnet eine Seite auf dem Handy: Maße eintippen oder den "
+                "Scan einer Scan-App direkt hierher senden (ohne App-Installation)"
+            )
+        )
+        self.phone_button.clicked.connect(self.show_phone_link)
+        self.phone_dialog: PhoneDialog | None = None
         self.drop_scan_button = QPushButton(self.tr("Scan entfernen"))
         self.drop_scan_button.clicked.connect(self._drop_scan)
         self.up_combo = QComboBox()
@@ -139,6 +157,7 @@ class RoomDialog(QDialog):
         self.unit_combo.currentIndexChanged.connect(self._reanalyse)
         buttons_row = QHBoxLayout()
         buttons_row.addWidget(self.scan_button)
+        buttons_row.addWidget(self.phone_button)
         buttons_row.addWidget(self.drop_scan_button)
         buttons_row.addStretch()
         options_row = QHBoxLayout()
@@ -255,6 +274,37 @@ class RoomDialog(QDialog):
                 Path(fit.scan.path).name, up, unit, number(round(-fit.scan.angle, 1))
             )
         )
+
+    def show_phone_link(self) -> PhoneDialog:
+        if self.phone_dialog is None:
+            link = PhoneLink(scan_folder(), self)
+            link.measures_received.connect(self.take_measures)
+            link.scan_received.connect(lambda path: self.load_scan(Path(path)))
+            self.phone_dialog = PhoneDialog(link, self)
+            self.finished.connect(lambda _result: link.stop())
+        self.phone_dialog.show()
+        self.phone_dialog.raise_()
+        return self.phone_dialog
+
+    def take_measures(self, measures: dict[str, object]) -> None:
+        """Measures typed on the phone (mm)."""
+        for edit, key in (
+            (self.width_edit, "width"),
+            (self.depth_edit, "depth"),
+            (self.height_edit, "height"),
+        ):
+            value = measures[key]
+            assert isinstance(value, float)
+            edit.setText(number(value))
+        slope = measures.get("slope")
+        self.slope_box.setChecked(slope is not None)
+        if isinstance(slope, tuple):
+            wall, knee, angle = slope
+            self.wall_combo.setCurrentIndex(WALLS.index(wall))
+            self.knee_edit.setText(number(knee))
+            self.angle_edit.setText(number(angle))
+        self.error_label.hide()
+        self.raise_()
 
     def _drop_scan(self) -> None:
         self.scan = None
